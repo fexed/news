@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example</title>
+  <entry>
+    <title>Atom story with ‘curly’ quotes</title>
+    <link rel="alternate" href="https://example.com/a?utm=1"/>
+    <category term="Gaming"/>
+    <published>2026-11-05T10:00:00+01:00</published>
+  </entry>
+  <entry>
+    <title>Sponsored: buy things</title>
+    <link rel="alternate" href="https://example.com/ad"/>
+    <updated>2026-11-05T10:00:00Z</updated>
+  </entry>
+</feed>

@@ -1,0 +1,294 @@
+package it.fexed.newsfeed
+
+import android.os.Bundle
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import androidx.lifecycle.viewmodel.compose.viewModel
+import java.time.Duration
+import java.time.Instant
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val accent = Color(BuildConfig.ACCENT_COLOR)
+            val accentContainer = Color(BuildConfig.ACCENT_CONTAINER_COLOR)
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = accent,
+                    onPrimary = Color(0xFF102027),
+                    primaryContainer = accentContainer,
+                    onPrimaryContainer = accent,
+                    inversePrimary = accent,
+                    secondary = accent,
+                    onSecondary = Color(0xFF102027),
+                    secondaryContainer = accentContainer,
+                    onSecondaryContainer = accent,
+                    tertiary = accent,
+                    onTertiary = Color(0xFF102027),
+                    tertiaryContainer = accentContainer,
+                    onTertiaryContainer = accent,
+                )
+            ) {
+                Surface(Modifier.fillMaxSize()) { NewsScreen() }
+            }
+        }
+    }
+}
+
+@Composable
+fun NewsScreen(vm: NewsViewModel = viewModel()) {
+    val state by vm.state.collectAsState()
+    val context = LocalContext.current
+    var query by remember { mutableStateOf(state.query) }
+    val listState = rememberLazyListState()
+    val shimmerBrush = if (state.loading) rememberShimmerBrush() else null
+
+    LaunchedEffect(state.requestId) {
+        listState.animateScrollToItem(0)
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 16.dp, top = 4.dp),
+        ) {
+            FlavorIcon(Modifier.size(20.dp))
+            Text(BuildConfig.APP_NAME, color = Color.Gray, fontSize = 12.sp)
+        }
+        TopicChips(state.scope, state.feed?.topics.orEmpty(), vm::setScope)
+        Stats(state, shimmerBrush)
+        PullToRefreshBox(isRefreshing = state.loading, onRefresh = { vm.refresh(force = true) }, modifier = Modifier.weight(1f)) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                item(key = "search") {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        placeholder = { Text("Search headlines") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { vm.setQuery(query) }),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+                if (shimmerBrush != null) {
+                    items(2, key = { "loading-$it" }) {
+                        LoadingHeadline(shimmerBrush)
+                    }
+                } else {
+                    items(state.feed?.items.orEmpty(), key = { it.id }) { item ->
+                        HeadlineRow(item, opened = item.id in state.openedIds) {
+                            vm.markOpened(item.id)
+                            CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopicChips(scope: Scope, topics: List<Topic>, onSelect: (Scope) -> Unit) {
+    val chips = if (topics.size == 1) {
+        listOf(topics.single().label to Scope.Default)
+    } else {
+        listOf("Default" to Scope.Default) + topics.map { it.label to Scope.One(it.id) } + ("All" to Scope.All)
+    }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
+        items(chips) { (label, value) ->
+            var isSelected = scope == value
+            if (scope == Scope.Default) {
+                isSelected =
+                    value == Scope.Default ||
+                    value == Scope.One("ai") ||
+                    value == Scope.One("tech") ||
+                    value == Scope.One("space")
+            }
+            FilterChip(selected = isSelected, onClick = { onSelect(value) }, label = { Text(label) })
+        }
+    }
+}
+
+@Composable
+private fun Stats(state: UiState, shimmerBrush: Brush?) {
+    if (shimmerBrush != null) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        ) {
+            ShimmerBar(shimmerBrush, Modifier.width(34.dp))
+            ShimmerBar(shimmerBrush, Modifier.width(56.dp))
+            ShimmerBar(shimmerBrush, Modifier.width(62.dp))
+        }
+        return
+    }
+
+    val text = state.error ?: state.feed?.stats?.let {
+        "%.1fs · %s · %d feeds".format(it.fetchSeconds, human(it.bytes), it.sourcesOk)
+    } ?: ""
+    Text(
+        text,
+        color = if (state.error != null) MaterialTheme.colorScheme.error else Color.Gray,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun rememberShimmerBrush(): Brush {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val translateX by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 600f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmer",
+    )
+    return Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        ),
+        start = Offset(translateX, 0f),
+        end = Offset(translateX + 300f, 0f),
+    )
+}
+
+@Composable
+private fun ShimmerBar(brush: Brush, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .height(8.dp)
+            .background(brush, RoundedCornerShape(percent = 50)),
+    )
+}
+
+@Composable
+private fun LoadingHeadline(brush: Brush) {
+    Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+    ) {
+        ShimmerBar(brush, Modifier.width(142.dp))
+        Spacer(Modifier.height(8.dp))
+        ShimmerBar(brush, Modifier.fillMaxWidth(0.82f).height(14.dp))
+        Spacer(Modifier.height(5.dp))
+        ShimmerBar(brush, Modifier.fillMaxWidth(0.58f).height(14.dp))
+        Spacer(Modifier.height(8.dp))
+        HorizontalDivider()
+    }
+}
+
+@Composable
+private fun HeadlineRow(item: Item, opened: Boolean, onClick: () -> Unit) {
+    val meta = buildAnnotatedString {
+        withStyle(SpanStyle(color = Color.Gray)) { append(ago(item.published) + "  ") }
+        withStyle(SpanStyle(color = xterm(item.sourceColor) ?: Color.LightGray)) { append(item.source) }
+        withStyle(SpanStyle(color = Color.Gray)) { append("  ·  ") }
+        withStyle(SpanStyle(color = Color.Gray)) { append(item.tag) }
+    }
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)) {
+        Text(meta, fontSize = 12.sp)
+        Text(item.title, color = if (opened) Color(0xFF888888) else Color(0xFFD0D0D0), fontSize = 16.sp)
+        Spacer(Modifier.padding(vertical = 4.dp))
+        HorizontalDivider()
+    }
+}
+
+private fun ago(published: String): String {
+    val m = Duration.between(Instant.parse(published), Instant.now()).toMinutes().coerceAtLeast(0)
+    return when {
+        m < 60 -> "${m}m"
+        m < 1440 -> "${m / 60}h"
+        else -> "${m / 1440}d"
+    }
+}
+
+private fun human(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
+    else -> "%.1f MB".format(bytes / 1048576.0)
+}
+
+/** Maps an xterm 256-color index (a hint from the Python core) to an ARGB color. */
+private fun xterm(n: Int?): Color? {
+    if (n == null || n !in 0..255) return null
+    val base = intArrayOf(
+        0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+        0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+    )
+    val rgb = when {
+        n < 16 -> base[n]
+        n < 232 -> {
+            val i = n - 16
+            val levels = intArrayOf(0, 95, 135, 175, 215, 255)
+            (levels[i / 36] shl 16) or (levels[(i / 6) % 6] shl 8) or levels[i % 6]
+        }
+        else -> (8 + (n - 232) * 10).let { (it shl 16) or (it shl 8) or it }
+    }
+    return Color(0xFF000000.toInt() or rgb)
+}

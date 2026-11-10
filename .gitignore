@@ -1,0 +1,23 @@
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Android/Gradle local state and generated output
+.gradle/
+**/.gradle/
+.idea/
+**/.idea/
+.kotlin/
+**/.kotlin/
+**/build/
+android/local.properties
+*.apk
+*.aab
+
+# Local/generated files
+.DS_Store
+Thumbs.db
+feed.json

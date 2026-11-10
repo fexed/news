@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<rss version="2.0">
+  <channel>
+    <item>
+      <title>Plain story</title>
+      <link>https://example.com/plain</link>
+      <pubDate>Thu, 05 Nov 2026 09:00:00 +0000</pubDate>
+      <category>Uncategorized</category>
+      <category>Space Exploration</category>
+    </item>
+    <item>
+      <title>Best VPN promo codes this month</title>
+      <link>https://example.com/promo</link>
+      <pubDate>Thu, 05 Nov 2026 09:30:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Marked category</title>
+      <link>https://example.com/cat</link>
+      <pubDate>Thu, 05 Nov 2026 08:00:00 +0000</pubDate>
+      <category>Sponsored Content</category>
+    </item>
+    <item>
+      <title>Sponsored URL</title>
+      <link>https://example.com/sponsored/x</link>
+      <pubDate>Thu, 05 Nov 2026 08:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>No date</title>
+      <link>https://example.com/nodate</link>
+    </item>
+  </channel>
+</rss>
