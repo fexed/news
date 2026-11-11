@@ -57,6 +57,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,12 +113,12 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 16.dp, top = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 4.dp),
         ) {
             FlavorIcon(Modifier.size(20.dp))
-            Text(BuildConfig.APP_NAME, color = Color.Gray, fontSize = 12.sp)
+            Text(BuildConfig.APP_NAME, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
+            Stats(state, shimmerBrush, Modifier.weight(1f))
         }
-        Stats(state, shimmerBrush)
         TopicChips(state.scope, state.feed?.topics.orEmpty(), vm::setScope)
         SinceChips(state.since, vm::setSince)
         PullToRefreshBox(isRefreshing = state.loading, onRefresh = { vm.refresh(force = true) }, modifier = Modifier.weight(1f)) {
@@ -193,16 +195,16 @@ private fun TopicChips(scope: Scope, topics: List<Topic>, onSelect: (Scope) -> U
 }
 
 @Composable
-private fun Stats(state: UiState, shimmerBrush: Brush?) {
+private fun Stats(state: UiState, shimmerBrush: Brush?, modifier: Modifier = Modifier) {
     if (shimmerBrush != null) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = modifier,
         ) {
-            ShimmerBar(shimmerBrush, Modifier.width(34.dp))
-            ShimmerBar(shimmerBrush, Modifier.width(56.dp))
-            ShimmerBar(shimmerBrush, Modifier.width(62.dp))
+            ShimmerBar(shimmerBrush, Modifier.weight(0.7f))
+            ShimmerBar(shimmerBrush, Modifier.weight(1f))
+            ShimmerBar(shimmerBrush, Modifier.weight(1.1f))
         }
         return
     }
@@ -214,7 +216,10 @@ private fun Stats(state: UiState, shimmerBrush: Brush?) {
         text,
         color = if (state.error != null) MaterialTheme.colorScheme.error else Color.Gray,
         fontSize = 12.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.End,
+        modifier = modifier,
     )
 }
 
