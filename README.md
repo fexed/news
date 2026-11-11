@@ -68,14 +68,15 @@ Requirements: Java 17-compatible tooling, Android SDK platform 37, and network
 access to Gradle dependencies and news feeds. Android embeds Python 3.13 through
 Chaquopy and targets `arm64-v8a` and `x86_64`.
 
-Build both variants from `android/`:
+From `android/`, running Gradle without a task builds the default **FexedDebug**
+variant. Build Chiara explicitly:
 
 ```powershell
-.\gradlew.bat assembleFexedDebug
+.\gradlew.bat
 .\gradlew.bat assembleChiaraDebug
 ```
 
-On macOS or Linux, use `./gradlew assembleFexedDebug` and
+On macOS or Linux, use `./gradlew` for FexedDebug and
 `./gradlew assembleChiaraDebug`.
 
 The APKs are written to:
