@@ -116,8 +116,8 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
             FlavorIcon(Modifier.size(20.dp))
             Text(BuildConfig.APP_NAME, color = Color.Gray, fontSize = 12.sp)
         }
-        TopicChips(state.scope, state.feed?.topics.orEmpty(), vm::setScope)
         Stats(state, shimmerBrush)
+        TopicChips(state.scope, state.feed?.topics.orEmpty(), vm::setScope)
         SinceChips(state.since, vm::setSince)
         PullToRefreshBox(isRefreshing = state.loading, onRefresh = { vm.refresh(force = true) }, modifier = Modifier.weight(1f)) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
