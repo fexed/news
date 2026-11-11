@@ -56,8 +56,9 @@ Wired was explicitly removed from sources. Techmeme is also excluded.
 
 ## Important behavior and decisions
 
-- The terminal and Android age filter default is seven days (`7d`). Android
-  offers `2h`, `8h`, `1d`, and `7d` through the "Since" chips.
+- The terminal age filter defaults to seven days (`7d`). Both Android flavors
+  default to two hours (`2h`) and offer `2h`, `8h`, `1d`, and `7d` through the
+  "Since" chips.
 - Cache responses for five minutes. `-r` / `--refresh` skips the TTL and
   revalidates with ETag/Last-Modified; `--no-cache` bypasses reads and writes.
 - Headlines are sorted newest first, deduplicated by normalized URL, and

@@ -24,7 +24,7 @@ data class UiState(
     val error: String? = null,
     val scope: Scope = Scope.Default,
     val query: String = "",
-    val since: String = "7d",
+    val since: String = "2h",
     val requestId: Long = 0,
     val openedIds: Set<String> = emptySet(),
 )
