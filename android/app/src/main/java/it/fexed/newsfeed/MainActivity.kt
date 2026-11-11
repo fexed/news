@@ -118,6 +118,7 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
         }
         TopicChips(state.scope, state.feed?.topics.orEmpty(), vm::setScope)
         Stats(state, shimmerBrush)
+        SinceChips(state.since, vm::setSince)
         PullToRefreshBox(isRefreshing = state.loading, onRefresh = { vm.refresh(force = true) }, modifier = Modifier.weight(1f)) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 item(key = "search") {
@@ -144,6 +145,27 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SinceChips(since: String, onSelect: (String) -> Unit) {
+    val options = listOf("2h", "8h", "1d", "7d")
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(horizontal = 12.dp),
+    ) {
+        item {
+            Text("Since", color = Color.Gray, fontSize = 12.sp)
+        }
+        items(options) { option ->
+            FilterChip(
+                selected = since == option,
+                onClick = { onSelect(option) },
+                label = { Text(option) },
+            )
         }
     }
 }

@@ -24,7 +24,7 @@ data class UiState(
     val error: String? = null,
     val scope: Scope = Scope.Default,
     val query: String = "",
-    val since: String = "30d",
+    val since: String = "7d",
     val requestId: Long = 0,
     val openedIds: Set<String> = emptySet(),
 )
@@ -53,6 +53,11 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setQuery(query: String) {
         _state.update { it.copy(query = query) }
+        refresh()
+    }
+
+    fun setSince(since: String) {
+        _state.update { it.copy(since = since) }
         refresh()
     }
 
