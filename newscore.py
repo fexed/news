@@ -369,7 +369,8 @@ def collect(topics=None, include_all=False, since_minutes=7 * 1440, grep=None, f
     cutoff = iso(datetime.now(timezone.utc) - timedelta(minutes=since_minutes))
     items = [i for i in items if i["published"] >= cutoff]
     if grep:
-        items = [i for i in items if grep.lower() in i["title"].lower()]
+        query = grep.lower()
+        items = [i for i in items if query in i["title"].lower() or query in i["source"].lower()]
     return {
         "version": SCHEMA_VERSION,
         "generated_at": iso(datetime.now(timezone.utc)),

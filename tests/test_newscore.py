@@ -156,8 +156,10 @@ class CollectTests(unittest.TestCase):
 
     def test_grep_is_case_insensitive(self):
         routes = {"spacenews.com": self.rss(("NASA launches probe", "https://s.io/1", 5), ("Other", "https://s.io/2", 6))}
-        data = self.collect(routes, topics=["space"], grep="nasa")
-        self.assertEqual([i["title"] for i in data["items"]], ["NASA launches probe"])
+        by_title = self.collect(routes, topics=["space"], grep="nasa")
+        by_source = self.collect(routes, topics=["space"], grep="SPACENEWS")
+        self.assertEqual([i["title"] for i in by_title["items"]], ["NASA launches probe"])
+        self.assertEqual([i["title"] for i in by_source["items"]], ["NASA launches probe", "Other"])
 
     def test_collect_json_validates_since_and_is_valid_json(self):
         with self.assertRaises(ValueError):
