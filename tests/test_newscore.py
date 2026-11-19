@@ -149,6 +149,11 @@ class CollectTests(unittest.TestCase):
         data = self.collect(routes, topics=["apod"])
         self.assertEqual([(item["source"], item["tag"]) for item in data["items"]], [("NASA APOD", "APOD")])
 
+    def test_digital_foundry_is_a_fexed_tech_source_only(self):
+        source = ("Digital Foundry", "tech", "https://www.digitalfoundry.net/feed", 33)
+        self.assertIn(source, newscore.FEEDS)
+        self.assertNotIn(source, newscore.CHIARA_FEEDS)
+
     def test_grep_is_case_insensitive(self):
         routes = {"spacenews.com": self.rss(("NASA launches probe", "https://s.io/1", 5), ("Other", "https://s.io/2", 6))}
         data = self.collect(routes, topics=["space"], grep="nasa")

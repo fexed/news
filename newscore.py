@@ -56,6 +56,7 @@ FEEDS = [
     ("MarkTechPost", "ai", "https://www.marktechpost.com/feed/", 172),
     ("Gizmodo", "tech", "https://gizmodo.com/rss", 203),
     ("404 Media", "tech", "https://www.404media.co/rss/", 196),
+    ("Digital Foundry", "tech", "https://www.digitalfoundry.net/feed", 33),
     ("SpaceNews", "space", "https://spacenews.com/feed/", 33),
     ("Space.com", "space", "https://www.space.com/feeds/all", 214),
     ("NASA", "space", "https://www.nasa.gov/feed/", 160),
