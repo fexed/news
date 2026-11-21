@@ -96,6 +96,32 @@ Each flavor has its own app label and launcher icon. Fexed keeps the
 Windows-95-style news icon; Chiara has a crocodile-with-glasses icon. Their
 Material accent colors are light blue and green, respectively.
 
+### On-device article summaries
+
+Each feed row has a separate **Summarize** action; tapping the headline still
+opens the article. Summarization fetches the linked page on demand, extracts
+readable article text, and rejects pages that are too short or not public HTTPS
+HTML. Article text is processed on-device and is not sent to a remote
+summarization service.
+
+The app offers providers reported as usable by the current device:
+
+- **Gemini Nano** through ML Kit GenAI and Android's model service. Android
+  manages its model download. This provider supports English, Japanese, and
+  Korean; it is omitted when the device reports it unavailable.
+- **Gemma 3 1B with LiteRT-LM** for Tensor G5 devices. Its model is an optional
+  1.65 GB download from a pinned, community-built artifact, stored in the
+  app-private no-backup directory and verified by SHA-256. The artifact has
+  not been verified by its publisher on Pixel 10 hardware; the app labels it
+  experimental and does not silently switch providers if it fails. The model
+  can be removed from the summary sheet. Gemma terms apply.
+
+When both providers are available, the first summary asks which to use and
+remembers the choice. The provider can be changed from the summary sheet.
+Article fetching, model download, model initialization, and summary inference
+durations are shown separately so warm inference can be checked against the
+15-second goal on Pixel 10 Pro.
+
 Android Studio or Gradle creates `android/local.properties` for the local SDK.
 That file is machine-specific and intentionally excluded from version control.
 Generated Gradle caches, build outputs, and IDE files are excluded as well.

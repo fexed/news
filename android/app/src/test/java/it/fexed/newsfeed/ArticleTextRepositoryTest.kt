@@ -1,0 +1,60 @@
+package it.fexed.newsfeed
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.charset.StandardCharsets
+
+class ArticleTextRepositoryTest {
+    private val item = Item(
+        id = "article",
+        title = "Headline",
+        url = "https://example.com/article",
+        source = "Example",
+        topic = "tech",
+        tag = "Technology",
+        published = "2026-01-01T00:00:00Z",
+        origin = "feed",
+    )
+
+    @Test
+    fun extractsArticleContentWithoutNavigationAndKeepsLanguage() {
+        val article = "The article body contains useful reporting. ".repeat(20)
+        val html = """
+            <html lang="en-US">
+              <body>
+                <nav>${"Navigation text. ".repeat(40)}</nav>
+                <article><h1>Headline</h1><p>$article</p></article>
+              </body>
+            </html>
+        """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+
+        val result = extractArticleText(html, "text/html; charset=\"UTF-8\"", item.url, item)
+
+        assertEquals("en-US", result.language)
+        assertTrue(result.text.startsWith("Title: Headline\nSource: Example\n\n"))
+        assert(result.text.contains("The article body"))
+        assertFalse(result.text.contains("Navigation text"))
+    }
+
+    @Test
+    fun rejectsPagesWithoutEnoughReadableText() {
+        val html = "<html><body><article>Too short.</article></body></html>".toByteArray()
+
+        assertThrows(ArticleFetchException::class.java) {
+            extractArticleText(html, "text/html", item.url, item)
+        }
+    }
+
+    @Test
+    fun boundsExtractedArticleText() {
+        val article = "Useful reporting. ".repeat(1_000)
+        val html = "<article>$article</article>".toByteArray()
+
+        val result = extractArticleText(html, "text/html", item.url, item)
+
+        assertTrue(result.text.length < 12_100)
+    }
+}

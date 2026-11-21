@@ -29,10 +29,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -167,14 +173,30 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                     }
                 } else {
                     items(state.feed?.items.orEmpty(), key = { it.id }) { item ->
-                        HeadlineRow(item, opened = item.id in state.openedIds) {
-                            vm.markOpened(item.id)
-                            CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
-                        }
+                        HeadlineRow(
+                            item = item,
+                            opened = item.id in state.openedIds,
+                            onClick = {
+                                vm.markOpened(item.id)
+                                CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
+                            },
+                            onSummarize = { vm.summarize(item) },
+                        )
                     }
                 }
             }
         }
+    }
+    if (state.summary.item != null) {
+        SummarySheet(
+            summary = state.summary,
+            onDismiss = vm::dismissSummary,
+            onSelectProvider = vm::selectSummaryProvider,
+            onChangeProvider = vm::changeSummaryProvider,
+            onDownload = vm::downloadSummaryModel,
+            onRemoveModel = vm::removeLiteRtModel,
+            onRetry = { state.summary.item?.let(vm::summarize) },
+        )
     }
 }
 
@@ -326,19 +348,214 @@ private fun LoadingHeadline(brush: Brush) {
 }
 
 @Composable
-private fun HeadlineRow(item: Item, opened: Boolean, onClick: () -> Unit) {
+private fun HeadlineRow(
+    item: Item,
+    opened: Boolean,
+    onClick: () -> Unit,
+    onSummarize: () -> Unit,
+) {
     val meta = buildAnnotatedString {
         withStyle(SpanStyle(color = Color.Gray)) { append(ago(item.published) + "  ") }
         withStyle(SpanStyle(color = xterm(item.sourceColor) ?: Color.LightGray)) { append(item.source) }
         withStyle(SpanStyle(color = Color.Gray)) { append("  ·  ") }
         withStyle(SpanStyle(color = Color.Gray)) { append(item.tag) }
     }
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)) {
-        Text(meta, fontSize = 12.sp)
-        Text(item.title, color = if (opened) Color(0xFF888888) else Color(0xFFD0D0D0), fontSize = 16.sp)
-        Spacer(Modifier.padding(vertical = 4.dp))
+    Column(
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(meta, fontSize = 12.sp)
+            Text(item.title, color = if (opened) Color(0xFF888888) else Color(0xFFD0D0D0), fontSize = 16.sp)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(
+                onClick = onSummarize,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            ) {
+                Text("Summarize", style = MaterialTheme.typography.bodySmall.copy(color = Color.Gray))
+            }
+        }
         HorizontalDivider()
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SummarySheet(
+    summary: SummaryUiState,
+    onDismiss: () -> Unit,
+    onSelectProvider: (SummaryProvider) -> Unit,
+    onChangeProvider: () -> Unit,
+    onDownload: () -> Unit,
+    onRemoveModel: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val context = LocalContext.current
+    val item = summary.item ?: return
+    val selectedOption = summary.providers.firstOrNull { it.provider == summary.selectedProvider }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(item.title, style = MaterialTheme.typography.titleLarge)
+            Text(item.source, color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
+
+            if (summary.providerError != null && summary.providerError != summary.error) {
+                Text(summary.providerError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            if (summary.error != null) {
+                Text(summary.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
+
+            if (summary.phase == SummaryPhase.CHOOSING_PROVIDER) {
+                Text(
+                    if (summary.selectedProvider == null) "Choose an on-device summarizer" else "Choose another summarizer",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                summary.providers.forEach { option ->
+                    OutlinedButton(
+                        onClick = { onSelectProvider(option.provider) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(providerLabel(option.provider))
+                            Text(option.description, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (option.provider == SummaryProvider.GEMINI_NANO) {
+                        Text(
+                            "Gemini Nano supports English, Japanese, and Korean article summaries.",
+                            color = Color.Gray,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        Text(
+                            "Community-built G5 model; not verified by its publisher on Pixel 10. Gemma terms apply.",
+                            color = Color.Gray,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(onClick = {
+                            CustomTabsIntent.Builder().build().launchUrl(
+                                context,
+                                "https://ai.google.dev/gemma/terms".toUri(),
+                            )
+                        }) {
+                            Text("Review Gemma terms")
+                        }
+                    }
+                }
+            } else {
+                if (summary.selectedProvider != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Using ${providerLabel(summary.selectedProvider)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (summary.providers.size > 1) {
+                            TextButton(onClick = onChangeProvider) { Text("Change") }
+                        }
+                    }
+                } else if (summary.providersLoading) {
+                    Text("Checking supported on-device summarizers…", color = Color.Gray)
+                }
+
+                when (summary.phase) {
+                    SummaryPhase.CHECKING_PROVIDERS -> Text("Checking supported on-device summarizers…", color = Color.Gray)
+                    SummaryPhase.FETCHING_ARTICLE -> Text("Fetching and extracting the full article…", color = Color.Gray)
+                    SummaryPhase.DOWNLOAD_REQUIRED -> {
+                        if (selectedOption?.provider == SummaryProvider.LITERT_GEMMA) {
+                            Text(
+                                "The model is stored only on this device. Download size: 1.65 GB. It will run on the Tensor G5 NPU.",
+                                color = Color.Gray,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                "This community model is not verified by its publisher on Pixel 10. By downloading, you agree to the Gemma terms.",
+                                color = Color.Gray,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            TextButton(onClick = {
+                                CustomTabsIntent.Builder().build().launchUrl(
+                                    context,
+                                    "https://ai.google.dev/gemma/terms".toUri(),
+                                )
+                            }) {
+                                Text("Review Gemma terms")
+                            }
+                            Button(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
+                                Text("Download Gemma model (1.65 GB)")
+                            }
+                        } else {
+                            Text(
+                                "Android will download and manage the Gemini Nano model on this device.",
+                                color = Color.Gray,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Button(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
+                                Text("Prepare Gemini Nano")
+                            }
+                        }
+                    }
+                    SummaryPhase.DOWNLOADING_MODEL -> {
+                        Text("Downloading model… ${formatBytes(summary.downloadedBytes)} / ${formatBytes(summary.totalBytes)}")
+                        LinearProgressIndicator(
+                            progress = { summary.downloadProgress ?: 0f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    SummaryPhase.INITIALIZING_MODEL -> Text("Preparing the on-device model…", color = Color.Gray)
+                    SummaryPhase.SUMMARIZING -> {
+                        Text("Summarizing on this device…", color = Color.Gray)
+                        if (summary.text.isNotBlank()) Text(summary.text, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    SummaryPhase.COMPLETE -> {
+                        Text(summary.text, style = MaterialTheme.typography.bodyLarge)
+                        SummaryMetricsText(summary.metrics)
+                    }
+                    SummaryPhase.FAILED -> {
+                        TextButton(onClick = onRetry) { Text("Retry") }
+                    }
+                    SummaryPhase.CLOSED, SummaryPhase.CHOOSING_PROVIDER -> Unit
+                }
+                if (summary.selectedProvider == SummaryProvider.LITERT_GEMMA &&
+                    selectedOption?.state == ProviderState.READY &&
+                    summary.phase != SummaryPhase.DOWNLOADING_MODEL
+                ) {
+                    TextButton(onClick = onRemoveModel) { Text("Remove downloaded model") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricsText(metrics: SummaryMetrics) {
+    val values = listOfNotNull(
+        metrics.articleFetchMs?.let { "article ${formatSeconds(it)}" },
+        metrics.modelDownloadMs?.let { "download ${formatSeconds(it)}" },
+        metrics.modelInitializationMs?.let { "model init ${formatSeconds(it)}" },
+        metrics.inferenceMs?.let { "summary ${formatSeconds(it)}" },
+    )
+    if (values.isNotEmpty()) {
+        Text(values.joinToString(" · "), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private fun providerLabel(provider: SummaryProvider): String = when (provider) {
+    SummaryProvider.GEMINI_NANO -> "Gemini Nano"
+    SummaryProvider.LITERT_GEMMA -> "Gemma 3 1B (LiteRT-LM)"
+}
+
+private fun formatSeconds(milliseconds: Long): String = "%.1fs".format(milliseconds / 1000.0)
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    bytes >= 1_000_000_000L -> "%.2f GB".format(bytes / 1_000_000_000.0)
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
 }
 
 private fun ago(published: String): String {

@@ -56,6 +56,14 @@ android {
         compose = true
         buildConfig = true
     }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts.add("**/libLiteRt.so")
+            pickFirsts.add("**/libLiteRtDispatch_GoogleTensor.so")
+            pickFirsts.add("**/libLiteRtClGlAccelerator.so")
+        }
+    }
 }
 
 kotlin {
@@ -89,5 +97,11 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.browser:browser:1.10.0")
+    implementation("com.google.ai.edge.litert:litert:2.4.0")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+    implementation("com.google.mlkit:genai-summarization:1.0.0-beta1")
+    implementation("org.jsoup:jsoup:1.24.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
+    testImplementation("junit:junit:4.13.2")
 }
