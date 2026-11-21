@@ -49,6 +49,38 @@ class ParseFeedTests(unittest.TestCase):
         self.assertEqual(newscore.parse_feed(rss, "S", "ai", 1)[0]["tag"], "AI")
         self.assertEqual(newscore.parse_feed(b"not xml", "S", "ai", 1), [])
 
+    def test_rss_description_is_preserved_as_an_excerpt(self):
+        rss = b"""<rss><channel><item>
+            <title>Story</title>
+            <link>https://www.france24.com/en/story</link>
+            <pubDate>Thu, 05 Nov 2026 09:00:00 +0000</pubDate>
+            <description><![CDATA[<p>A publisher <b>excerpt</b> &amp; details.</p>]]></description>
+        </item></channel></rss>"""
+
+        items = newscore.parse_feed(rss, "France 24", "world", 39)
+
+        self.assertEqual(items[0]["description"], "<p>A publisher <b>excerpt</b> & details.</p>")
+
+    def test_lowercase_pubdate_from_publisher_rss(self):
+        rss = b"""<rss><channel><item>
+            <title>Plant research article</title>
+            <link>https://www.frontiersin.org/articles/10.3389/fpls.2026.1</link>
+            <pubdate>Thu, 05 Nov 2026 09:00:00 +0000</pubdate>
+            <category>Original Research</category>
+        </item></channel></rss>"""
+        items = newscore.parse_feed(
+            rss,
+            "Frontiers in Plant Science",
+            "botany",
+            112,
+            topics=newscore.CHIARA_TOPICS,
+        )
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["topic"], "botany")
+        self.assertEqual(items[0]["tag"], "Original Research")
+        self.assertEqual(items[0]["published"], "2026-11-05T09:00:00Z")
+
 
 class ParseBrutalistTests(unittest.TestCase):
     def test_items_ages_and_urls(self):
@@ -115,8 +147,22 @@ class CollectTests(unittest.TestCase):
         ])
         self.assertTrue(all(topic["default"] and topic["selected"] for topic in data["topics"]))
         self.assertEqual(fetcher.urls, [feed[2] for feed in newscore.CHIARA_FEEDS])
-        self.assertEqual(len(fetcher.urls), 18)
-        self.assertEqual(data["stats"]["sources_failed"], 18)
+        self.assertEqual(len(fetcher.urls), 24)
+        self.assertEqual(data["stats"]["sources_failed"], 24)
+
+    def test_chiara_scientific_feeds_are_publisher_journals_only(self):
+        expected = [
+            ("Frontiers in Ecology and Evolution", "nature", "https://www.frontiersin.org/journals/ecology-and-evolution/rss", 72),
+            ("Frontiers in Plant Science", "botany", "https://www.frontiersin.org/journals/plant-science/rss", 112),
+            ("Frontiers in Animal Science", "animals", "https://www.frontiersin.org/journals/animal-science/rss", 150),
+            ("Frontiers in Veterinary Science", "veterinary", "https://www.frontiersin.org/journals/veterinary-science/rss", 208),
+            ("Frontiers in Chemistry", "chemistry", "https://www.frontiersin.org/journals/chemistry/rss", 45),
+            ("Frontiers in Molecular Biosciences", "chemistry", "https://www.frontiersin.org/journals/molecular-biosciences/rss", 45),
+        ]
+        configured = [feed for feed in newscore.CHIARA_FEEDS if feed[0].startswith("Frontiers in ")]
+
+        self.assertEqual(configured, expected)
+        self.assertTrue(all(feed not in newscore.FEEDS for feed in expected))
 
     def test_unknown_profile_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "unknown profile"):

@@ -19,12 +19,17 @@ Chiara's sources:
 
 - **World:** BBC World, Al Jazeera, Guardian World, NPR World, France 24, DW,
   Japan Times.
-- **Nature:** Mongabay Environment, ScienceDaily Top Environment.
-- **Botany:** Botany One, ScienceDaily Botany.
-- **Animals:** Mongabay Wildlife, ScienceDaily Wild Animals.
-- **Veterinary Medicine:** AVMA News, Veterinary Practice News.
+- **Nature:** Mongabay Environment, ScienceDaily Top Environment, Frontiers in
+  Ecology and Evolution (peer-reviewed papers).
+- **Botany:** Botany One, ScienceDaily Botany, Frontiers in Plant Science
+  (peer-reviewed papers).
+- **Animals:** Mongabay Wildlife, ScienceDaily Wild Animals, Frontiers in Animal
+  Science (peer-reviewed papers).
+- **Veterinary Medicine:** AVMA News, Veterinary Practice News, Frontiers in
+  Veterinary Science (peer-reviewed papers).
 - **Chemistry & Biochemistry:** Chemistry World, C&EN Biological Chemistry,
-  ScienceDaily Biochemistry.
+  ScienceDaily Biochemistry, Frontiers in Chemistry, Frontiers in Molecular
+  Biosciences (peer-reviewed papers).
 
 ## Architecture
 

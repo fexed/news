@@ -116,6 +116,12 @@ CHIARA_FEEDS = [feed for feed in FEEDS if feed[1] == "world"] + [
     ("Chemistry World", "chemistry", "https://www.chemistryworld.com/409.rss", 45),
     ("C&EN Biological Chemistry", "chemistry", "https://cen.acs.org/feeds/rss/topic/biologicalChemistry.xml", 33),
     ("ScienceDaily Biochemistry", "chemistry", "https://www.sciencedaily.com/rss/plants_animals/biochemistry.xml", 110),
+    ("Frontiers in Ecology and Evolution", "nature", "https://www.frontiersin.org/journals/ecology-and-evolution/rss", 72),
+    ("Frontiers in Plant Science", "botany", "https://www.frontiersin.org/journals/plant-science/rss", 112),
+    ("Frontiers in Animal Science", "animals", "https://www.frontiersin.org/journals/animal-science/rss", 150),
+    ("Frontiers in Veterinary Science", "veterinary", "https://www.frontiersin.org/journals/veterinary-science/rss", 208),
+    ("Frontiers in Chemistry", "chemistry", "https://www.frontiersin.org/journals/chemistry/rss", 45),
+    ("Frontiers in Molecular Biosciences", "chemistry", "https://www.frontiersin.org/journals/molecular-biosciences/rss", 45),
 ]
 PROFILES = {
     "fexed": (TOPICS, FEEDS, BRUTALIST_SOURCES),
@@ -219,8 +225,8 @@ def norm_url(url):
     return u.rstrip("/").lower()
 
 
-def make_item(date, source, color, topic, tag, title, url, origin):
-    return {
+def make_item(date, source, color, topic, tag, title, url, origin, description=None):
+    item = {
         "id": hashlib.sha1(norm_url(url).encode()).hexdigest()[:16],
         "title": title.translate(APOS),
         "url": url,
@@ -231,6 +237,9 @@ def make_item(date, source, color, topic, tag, title, url, origin):
         "published": iso(date),
         "origin": origin,
     }
+    if description:
+        item["description"] = description
+    return item
 
 
 def parse_feed(xml_bytes, name, topic, color, topics=TOPICS):
@@ -256,13 +265,30 @@ def parse_feed(xml_bytes, name, topic, color, topics=TOPICS):
         title = text(kids["title"]) if "title" in kids else ""
         href = kids.get("link")
         href = href if isinstance(href, str) else text(href)
-        d_el = next((kids[k] for k in ("pubDate", "published", "updated", "date") if k in kids), None)
+        d_el = next((v for k, v in kids.items() if k.lower() in ("pubdate", "published", "updated", "date")), None)
+        description_el = next(
+            (v for k, v in kids.items() if k.lower() in ("description", "summary", "content", "encoded")),
+            None,
+        )
         date = parse_date(text(d_el))
+        description = text(description_el)[:4000] if description_el is not None else ""
         if any(SPONSORED.search(c or "") for c in cats) or SPONSORED.match(title) or "/sponsored" in href.lower():
             continue
         if title and href and date and not SPAM.search(title):
             tags = [c for c in cats if c and len(c) <= 20 and c.lower() not in ("uncategorized", "news")]
-            out.append(make_item(date, name, color, topic, tags[0] if tags else label, title, href, "rss"))
+            out.append(
+                make_item(
+                    date,
+                    name,
+                    color,
+                    topic,
+                    tags[0] if tags else label,
+                    title,
+                    href,
+                    "rss",
+                    description=description or None,
+                )
+            )
     out.sort(key=lambda i: i["published"], reverse=True)
     return out[:PER_FEED]
 
