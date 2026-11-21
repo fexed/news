@@ -57,4 +57,22 @@ class ArticleTextRepositoryTest {
 
         assertTrue(result.text.length < 12_100)
     }
+
+    @Test
+    fun countsFullArticleBeforeApplyingSummaryInputLimit() {
+        val article = "Useful reporting. ".repeat(1_200)
+        val html = "<article>$article</article>".toByteArray()
+
+        val result = extractArticleText(html, "text/html", item.url, item)
+
+        assertTrue(result.text.length < 12_100)
+        assertEquals(2_400, result.wordCount)
+    }
+
+    @Test
+    fun roundsReadingTimeUpAtTwoHundredWordsPerMinute() {
+        assertEquals(1, estimateReadingTimeMinutes(1))
+        assertEquals(1, estimateReadingTimeMinutes(200))
+        assertEquals(2, estimateReadingTimeMinutes(201))
+    }
 }

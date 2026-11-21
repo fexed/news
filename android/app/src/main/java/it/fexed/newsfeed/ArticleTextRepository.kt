@@ -15,6 +15,7 @@ import javax.net.ssl.HttpsURLConnection
 internal data class ArticleText(
     val text: String,
     val language: String?,
+    val wordCount: Int,
 )
 
 internal class ArticleTextRepository {
@@ -132,8 +133,14 @@ internal fun extractArticleText(
     if (text.length < MIN_ARTICLE_CHARS) {
         throw ArticleFetchException("Not enough readable article text was found on this page.")
     }
+    val wordCount = WORD_PATTERN.findAll(text).count()
     val boundedText = text.take(MAX_ARTICLE_CHARS).substringBeforeLast(' ').ifBlank { text.take(MAX_ARTICLE_CHARS) }
-    return ArticleText("Title: ${item.title}\nSource: ${item.source}\n\n$boundedText", language)
+    return ArticleText("Title: ${item.title}\nSource: ${item.source}\n\n$boundedText", language, wordCount)
+}
+
+internal fun estimateReadingTimeMinutes(wordCount: Int): Int {
+    require(wordCount > 0) { "An article must contain words to estimate reading time." }
+    return ((wordCount + WORDS_PER_MINUTE - 1) / WORDS_PER_MINUTE).coerceAtLeast(1)
 }
 
 private fun extractMainText(document: Document): String {
@@ -171,3 +178,5 @@ private fun cleanText(element: org.jsoup.nodes.Element): String? {
 
 private const val MIN_ARTICLE_CHARS = 400
 private const val MAX_ARTICLE_CHARS = 12_000
+private const val WORDS_PER_MINUTE = 200
+private val WORD_PATTERN = Regex("\\S+")

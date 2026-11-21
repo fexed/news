@@ -176,11 +176,13 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                         HeadlineRow(
                             item = item,
                             opened = item.id in state.openedIds,
+                            readTimeMinutes = state.readTimeMinutes[item.id],
                             onClick = {
                                 vm.markOpened(item.id)
                                 CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
                             },
                             onSummarize = { vm.summarize(item) },
+                            onReadTimeRequested = { vm.loadReadingTime(item) },
                         )
                     }
                 }
@@ -351,14 +353,20 @@ private fun LoadingHeadline(brush: Brush) {
 private fun HeadlineRow(
     item: Item,
     opened: Boolean,
+    readTimeMinutes: Int?,
     onClick: () -> Unit,
     onSummarize: () -> Unit,
+    onReadTimeRequested: () -> Unit,
 ) {
+    LaunchedEffect(item.id) { onReadTimeRequested() }
     val meta = buildAnnotatedString {
         withStyle(SpanStyle(color = Color.Gray)) { append(ago(item.published) + "  ") }
         withStyle(SpanStyle(color = xterm(item.sourceColor) ?: Color.LightGray)) { append(item.source) }
         withStyle(SpanStyle(color = Color.Gray)) { append("  ·  ") }
         withStyle(SpanStyle(color = Color.Gray)) { append(item.tag) }
+        readTimeMinutes?.let { minutes ->
+            withStyle(SpanStyle(color = Color.Gray)) { append("  ·  ${minutes}m read") }
+        }
     }
     Column(
         Modifier.fillMaxWidth().clickable(onClick = onClick)

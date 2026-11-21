@@ -2,6 +2,7 @@ package it.fexed.newsfeed
 
 import android.app.Application
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.Locale
 
 /** What the topic chips select: the default topics, one topic id, or everything including opt-in topics. */
@@ -30,6 +33,7 @@ data class UiState(
     val since: String = "2h",
     val requestId: Long = 0,
     val openedIds: Set<String> = emptySet(),
+    val readTimeMinutes: Map<String, Int> = emptyMap(),
     val summary: SummaryUiState = SummaryUiState(),
 )
 
@@ -70,6 +74,7 @@ data class SummaryUiState(
 
 class NewsViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
+        const val TAG = "NewsViewModel"
         const val OPENED_IDS_KEY = "opened_story_ids"
         const val SUMMARY_PROVIDER_KEY = "summary_provider"
     }
@@ -84,6 +89,8 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var job: Job? = null
     private var summaryJob: Job? = null
+    private val readTimeSemaphore = Semaphore(3)
+    private val requestedReadTimeIds = mutableSetOf<String>()
     private var articleText: ArticleText? = null
     private var articleFetchMs: Long? = null
     private val providerDiscovery = viewModelScope.async {
@@ -138,6 +145,22 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
         val opened = _state.value.openedIds + id
         preferences.edit().putStringSet(OPENED_IDS_KEY, opened).apply()
         _state.update { it.copy(openedIds = opened) }
+    }
+
+    fun loadReadingTime(item: Item) {
+        if (_state.value.readTimeMinutes.containsKey(item.id) || !requestedReadTimeIds.add(item.id)) return
+        viewModelScope.launch {
+            try {
+                val wordCount = readTimeSemaphore.withPermit { articleTextRepo.load(item).wordCount }
+                val minutes = estimateReadingTimeMinutes(wordCount)
+                _state.update { it.copy(readTimeMinutes = it.readTimeMinutes + (item.id to minutes)) }
+            } catch (e: CancellationException) {
+                requestedReadTimeIds.remove(item.id)
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Reading-time estimate unavailable (${e.javaClass.simpleName}).")
+            }
+        }
     }
 
     fun refresh(force: Boolean = false) {

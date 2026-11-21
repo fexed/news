@@ -122,6 +122,16 @@ Article fetching, model download, model initialization, and summary inference
 durations are shown separately so warm inference can be checked against the
 15-second goal on Pixel 10 Pro.
 
+### Reading-time estimates
+
+Feed rows show a muted estimate such as **15m read** beside the topic tag once
+it is available. When a row becomes visible, the app fetches and extracts its
+public HTTPS article page in the background. It estimates one minute per 200
+words, rounded up, with a one-minute minimum; this is a rough reading-time
+estimate, not a publisher-provided value. Pages that are blocked or cannot be
+extracted do not show an estimate. Only visible rows trigger requests, and
+article text is not persisted.
+
 Android Studio or Gradle creates `android/local.properties` for the local SDK.
 That file is machine-specific and intentionally excluded from version control.
 Generated Gradle caches, build outputs, and IDE files are excluded as well.
