@@ -146,6 +146,25 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                     items(2, key = { "loading-$it" }) {
                         LoadingHeadline(shimmerBrush)
                     }
+                } else if (state.feed?.items?.isEmpty() == true) {
+                    item(key = "empty-state") {
+                        Box(
+                            Modifier.fillMaxWidth().fillParentMaxHeight(0.75f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (state.query.isBlank()) {
+                                    "No posts in the selected timeframe"
+                                } else {
+                                    "No posts match your search in the selected timeframe"
+                                },
+                                color = Color.Gray,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(24.dp),
+                            )
+                        }
+                    }
                 } else {
                     items(state.feed?.items.orEmpty(), key = { it.id }) { item ->
                         HeadlineRow(item, opened = item.id in state.openedIds) {
