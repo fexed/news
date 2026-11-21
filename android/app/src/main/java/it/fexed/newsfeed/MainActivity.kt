@@ -13,6 +13,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -104,6 +106,8 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
     var query by remember { mutableStateOf(state.query) }
     val listState = rememberLazyListState()
     val shimmerBrush = if (state.loading) rememberShimmerBrush() else null
+    val topicScopes = topicOptions(state.feed?.topics.orEmpty()).map { it.second }
+    val swipeThreshold = 64.dp
 
     LaunchedEffect(state.requestId) {
         listState.animateScrollToItem(0)
@@ -122,7 +126,11 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
         TopicChips(state.scope, state.feed?.topics.orEmpty(), vm::setScope)
         SinceChips(state.since, vm::setSince)
         PullToRefreshBox(isRefreshing = state.loading, onRefresh = { vm.refresh(force = true) }, modifier = Modifier.weight(1f)) {
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .topicSwipeGesture(state.scope, topicScopes, swipeThreshold, vm::setScope),
+            ) {
                 item(key = "search") {
                     OutlinedTextField(
                         value = query,
@@ -174,11 +182,7 @@ private fun SinceChips(since: String, onSelect: (String) -> Unit) {
 
 @Composable
 private fun TopicChips(scope: Scope, topics: List<Topic>, onSelect: (Scope) -> Unit) {
-    val chips = if (topics.size == 1) {
-        listOf(topics.single().label to Scope.Default)
-    } else {
-        listOf("Default" to Scope.Default) + topics.map { it.label to Scope.One(it.id) } + ("All" to Scope.All)
-    }
+    val chips = topicOptions(topics)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
         items(chips) { (label, value) ->
             var isSelected = scope == value
@@ -192,6 +196,38 @@ private fun TopicChips(scope: Scope, topics: List<Topic>, onSelect: (Scope) -> U
             FilterChip(selected = isSelected, onClick = { onSelect(value) }, label = { Text(label) })
         }
     }
+}
+
+private fun topicOptions(topics: List<Topic>): List<Pair<String, Scope>> =
+    if (topics.size == 1) {
+        listOf(topics.single().label to Scope.Default)
+    } else {
+        listOf("Default" to Scope.Default) + topics.map { it.label to Scope.One(it.id) } + ("All" to Scope.All)
+    }
+
+private fun Modifier.topicSwipeGesture(
+    scope: Scope,
+    topicScopes: List<Scope>,
+    threshold: androidx.compose.ui.unit.Dp,
+    onSelect: (Scope) -> Unit,
+): Modifier = pointerInput(scope, topicScopes, threshold) {
+    var dragDistance = 0f
+    detectHorizontalDragGestures(
+        onHorizontalDrag = { change, dragAmount ->
+            change.consume()
+            dragDistance += dragAmount
+        },
+        onDragCancel = { dragDistance = 0f },
+        onDragEnd = {
+            if (kotlin.math.abs(dragDistance) >= threshold.toPx() && topicScopes.isNotEmpty()) {
+                val currentIndex = topicScopes.indexOf(scope).coerceAtLeast(0)
+                val direction = if (dragDistance < 0f) 1 else -1
+                val nextIndex = (currentIndex + direction).coerceIn(0, topicScopes.lastIndex)
+                if (nextIndex != currentIndex) onSelect(topicScopes[nextIndex])
+            }
+            dragDistance = 0f
+        }
+    )
 }
 
 @Composable
