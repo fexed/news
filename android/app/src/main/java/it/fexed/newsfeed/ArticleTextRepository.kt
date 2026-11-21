@@ -1,5 +1,7 @@
 package it.fexed.newsfeed
 
+import android.content.Context
+import android.webkit.WebSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
@@ -16,11 +18,22 @@ internal data class ArticleText(
     val text: String,
     val language: String?,
     val wordCount: Int,
+    val isFeedExcerpt: Boolean = false,
 )
 
-internal class ArticleTextRepository {
-    suspend fun load(item: Item): ArticleText = withContext(Dispatchers.IO) {
-        fetch(item)
+internal class ArticleTextRepository(context: Context) {
+    private val userAgent = WebSettings.getDefaultUserAgent(context)
+
+    suspend fun load(item: Item, allowFeedExcerptFallback: Boolean = false): ArticleText = withContext(Dispatchers.IO) {
+        try {
+            fetch(item)
+        } catch (e: ArticleFetchException) {
+            if (allowFeedExcerptFallback && e.httpStatus == HttpsURLConnection.HTTP_FORBIDDEN) {
+                extractFrance24FeedExcerpt(item) ?: throw e
+            } else {
+                throw e
+            }
+        }
     }
 
     private fun fetch(item: Item): ArticleText {
@@ -31,8 +44,9 @@ internal class ArticleTextRepository {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag())
             }
 
             try {
@@ -45,7 +59,7 @@ internal class ArticleTextRepository {
                     return@repeat
                 }
                 if (status != HttpsURLConnection.HTTP_OK) {
-                    throw ArticleFetchException("Could not load the article page (HTTP $status).")
+                    throw ArticleFetchException("Could not load the article page (HTTP $status).", status)
                 }
 
                 val mediaType = connection.contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
@@ -107,13 +121,31 @@ internal class ArticleTextRepository {
         const val READ_TIMEOUT_MS = 15_000
         const val MAX_REDIRECTS = 5
         const val MAX_HTML_BYTES = 4 * 1024 * 1024
-        const val USER_AGENT = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36"
         val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         val HTML_MEDIA_TYPES = setOf("text/html", "application/xhtml+xml")
     }
 }
 
-internal class ArticleFetchException(message: String) : Exception(message)
+internal class ArticleFetchException(message: String, val httpStatus: Int? = null) : Exception(message)
+
+internal fun extractFrance24FeedExcerpt(item: Item): ArticleText? {
+    if (!item.source.equals("France 24", ignoreCase = true) || item.origin != "rss") return null
+    val description = item.description?.takeIf(String::isNotBlank) ?: return null
+    val excerpt = Jsoup.parse(description).text().replace(Regex("\\s+"), " ").trim()
+    if (excerpt.length < MIN_FEED_EXCERPT_CHARS) return null
+
+    val boundedExcerpt = excerpt.take(MAX_ARTICLE_CHARS).substringBeforeLast(' ')
+        .ifBlank { excerpt.take(MAX_ARTICLE_CHARS) }
+    val text = "Title: ${item.title}\nSource: ${item.source}\n\nPublisher-provided RSS excerpt (full article unavailable):\n$boundedExcerpt"
+    if (text.length < MIN_ARTICLE_CHARS) return null
+
+    return ArticleText(
+        text = text,
+        language = null,
+        wordCount = WORD_PATTERN.findAll(excerpt).count(),
+        isFeedExcerpt = true,
+    )
+}
 
 internal fun extractArticleText(
     html: ByteArray,
@@ -177,6 +209,7 @@ private fun cleanText(element: org.jsoup.nodes.Element): String? {
 }
 
 private const val MIN_ARTICLE_CHARS = 400
+private const val MIN_FEED_EXCERPT_CHARS = 250
 private const val MAX_ARTICLE_CHARS = 12_000
 private const val WORDS_PER_MINUTE = 200
 private val WORD_PATTERN = Regex("\\S+")

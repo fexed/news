@@ -410,6 +410,13 @@ private fun SummarySheet(
         ) {
             Text(item.title, style = MaterialTheme.typography.titleLarge)
             Text(item.source, color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
+            if (summary.usesFeedExcerpt) {
+                Text(
+                    "The full article could not be loaded; this summary uses France 24's RSS excerpt and may omit details.",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
 
             if (summary.providerError != null && summary.providerError != summary.error) {
                 Text(summary.providerError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

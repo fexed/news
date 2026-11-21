@@ -70,6 +70,7 @@ data class SummaryUiState(
     val downloadedBytes: Long = 0,
     val totalBytes: Long = 0,
     val metrics: SummaryMetrics = SummaryMetrics(),
+    val usesFeedExcerpt: Boolean = false,
 )
 
 class NewsViewModel(app: Application) : AndroidViewModel(app) {
@@ -80,7 +81,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val repo = NewsRepository(app)
-    private val articleTextRepo = ArticleTextRepository()
+    private val articleTextRepo = ArticleTextRepository(app)
     private val summaryRepo = SummaryRepository(app)
     private val preferences = app.getSharedPreferences("news", Application.MODE_PRIVATE)
     private val _state = MutableStateFlow(
@@ -197,9 +198,10 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
 
                 updateSummary { it.copy(phase = SummaryPhase.FETCHING_ARTICLE, error = null) }
                 val fetchStarted = SystemClock.elapsedRealtime()
-                val article = articleTextRepo.load(item)
+                val article = articleTextRepo.load(item, allowFeedExcerptFallback = true)
                 articleText = article
                 articleFetchMs = SystemClock.elapsedRealtime() - fetchStarted
+                updateSummary { it.copy(usesFeedExcerpt = article.isFeedExcerpt) }
                 val options = optionsForLanguage(discovery.options, article.language)
                 if (options.isEmpty()) {
                     failSummary(

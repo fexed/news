@@ -40,6 +40,7 @@ data class Item(
     val tag: String,
     val published: String,
     val origin: String,
+    val description: String? = null,
 )
 
 class NewsRepository(private val context: Context) {

@@ -70,6 +70,37 @@ class ArticleTextRepositoryTest {
     }
 
     @Test
+    fun usesSanitizedFrance24FeedExcerptAsSummaryFallback() {
+        val excerpt = "Useful reporting. ".repeat(18)
+        val result = extractFrance24FeedExcerpt(
+            item.copy(
+                source = "France 24",
+                origin = "rss",
+                description = "<p>$excerpt</p>",
+            ),
+        ) ?: throw AssertionError("Expected the publisher excerpt to be usable.")
+
+        assertTrue(result.isFeedExcerpt)
+        assertTrue(result.text.contains("Publisher-provided RSS excerpt"))
+        assertFalse(result.text.contains("<p>"))
+        assertEquals(36, result.wordCount)
+    }
+
+    @Test
+    fun rejectsShortOrUnrelatedFeedExcerpts() {
+        assertEquals(
+            null,
+            extractFrance24FeedExcerpt(item.copy(source = "France 24", origin = "rss", description = "Too short.")),
+        )
+        assertEquals(
+            null,
+            extractFrance24FeedExcerpt(
+                item.copy(source = "Example", origin = "rss", description = "Useful reporting. ".repeat(30)),
+            ),
+        )
+    }
+
+    @Test
     fun roundsReadingTimeUpAtTwoHundredWordsPerMinute() {
         assertEquals(1, estimateReadingTimeMinutes(1))
         assertEquals(1, estimateReadingTimeMinutes(200))
