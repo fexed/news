@@ -113,13 +113,17 @@ The app offers providers reported as usable by the current device:
 
 - **Gemini Nano** through ML Kit GenAI and Android's model service. Android
   manages its model download. This provider supports English, Japanese, and
-  Korean; it is omitted when the device reports it unavailable.
-- **Gemma 3 1B with LiteRT-LM** for Tensor G5 devices. Its model is an optional
-  1.65 GB download from a pinned, community-built artifact, stored in the
-  app-private no-backup directory and verified by SHA-256. The artifact has
-  not been verified by its publisher on Pixel 10 hardware; the app labels it
-  experimental and does not silently switch providers if it fails. The model
-  can be removed from the summary sheet. Gemma terms apply.
+  Korean; it is omitted when the device reports it unavailable. A missing
+  Gemini Nano feature does not hide another compatible provider.
+- **Gemma 3 1B with LiteRT-LM** for Tensor G3 and Tensor G5 devices, using a
+  separate model configuration for each generation. Tensor G3 uses an optional
+  584 MB community int4 model on GPU, with CPU fallback; this replaces the
+  incompatible G3 NPU bundle. Tensor G5 uses an optional 1.65 GB community
+  int8 NPU model. Both downloads are pinned, stored in the app-private no-backup
+  directory, and verified by SHA-256. The app labels these models experimental,
+  does not silently switch providers, and lets the user remove a downloaded
+  model. Runtime compatibility and the 15-second goal have not been validated
+  in this app on Tensor G3. Gemma terms apply before download.
 
 When both providers are available, the first summary asks which to use and
 remembers the choice. The provider can be changed from the summary sheet.

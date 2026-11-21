@@ -50,6 +50,71 @@ data class SummaryProviderOption(
     val description: String,
 )
 
+internal enum class LiteRtExecutionBackend {
+    CPU,
+    GPU,
+    NPU,
+}
+
+internal data class LiteRtModelSpec(
+    val fileName: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val downloadUrl: String,
+    val description: String,
+    val target: String,
+    val backends: List<LiteRtExecutionBackend>,
+    val maxOutputTokens: Int,
+)
+
+private val tensorG3Model = LiteRtModelSpec(
+    fileName = "gemma3-1b-tensor-g3.litertlm",
+    sizeBytes = 584_417_280L,
+    sha256 = "1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be",
+    downloadUrl = "https://huggingface.co/cuesetac/gemma-3-1b-it-litertlm/resolve/fa24f0b6d88a93cb4610ab958480a52525cc720a/Gemma3-1B-IT_multi-prefill-seq_q4_ekv4096.litertlm",
+    description = "Tensor G3 GPU/CPU · 584 MB",
+    target = "Tensor G3 GPU/CPU",
+    backends = listOf(LiteRtExecutionBackend.GPU, LiteRtExecutionBackend.CPU),
+    maxOutputTokens = 96,
+)
+
+private val tensorG5Model = LiteRtModelSpec(
+    fileName = "gemma3-1b-tensor-g5.litertlm",
+    sizeBytes = 1_653_210_512L,
+    sha256 = "744cc04e312dcccf4c6bcadc47269a8bef050636037ba073e68eac9bc7cba093",
+    downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT-Tensor-NPU/resolve/c8d7806dc0b810ccbd51286dd977dd0688efff6f/Gemma3-1B-IT_int8_aot_ekv4096_G5.litertlm",
+    description = "Tensor G5 NPU · 1.65 GB",
+    target = "Tensor G5 NPU",
+    backends = listOf(LiteRtExecutionBackend.NPU),
+    maxOutputTokens = 160,
+)
+
+internal fun liteRtModelSpecForDevice(
+    socModel: String,
+    sdkInt: Int,
+    supportedAbis: Set<String>,
+): LiteRtModelSpec? {
+    if (sdkInt < Build.VERSION_CODES.S || "arm64-v8a" !in supportedAbis) return null
+    return when {
+        socModel.contains("Tensor G3", ignoreCase = true) -> tensorG3Model
+        socModel.contains("Tensor G5", ignoreCase = true) -> tensorG5Model
+        else -> null
+    }
+}
+
+internal fun withAlternativeProviderHint(error: String?, hasAlternative: Boolean): String? =
+    if (error != null && hasAlternative) "$error An alternative on-device model is available." else error
+
+// AICore can report missing feature provisioning as 606 instead of UNAVAILABLE.
+private const val AICORE_FEATURE_NOT_FOUND_ERROR_CODE = 606
+
+internal fun geminiAvailabilityError(errorCode: Int, detail: String): String =
+    if (errorCode == AICORE_FEATURE_NOT_FOUND_ERROR_CODE) {
+        "Gemini Nano summarization is not provisioned by AICore on this device. Check for system updates and retry."
+    } else {
+        "Could not check Gemini Nano availability: $detail"
+    }
+
 internal data class ProviderDiscovery(
     val options: List<SummaryProviderOption>,
     val error: String? = null,
@@ -66,8 +131,6 @@ internal class SummaryRepository(private val context: Context) {
     private val liteRtMutex = Mutex()
     private val geminiSummarizers = mutableMapOf<Int, Summarizer>()
     private var liteRtEngine: Engine? = null
-    private val modelFile = File(File(context.noBackupFilesDir, "models"), MODEL_FILE_NAME)
-    private val modelHashFile = File(modelFile.parentFile, "$MODEL_FILE_NAME.sha256")
 
     suspend fun discoverProviders(): ProviderDiscovery = withContext(Dispatchers.IO) {
         val options = mutableListOf<SummaryProviderOption>()
@@ -76,6 +139,7 @@ internal class SummaryRepository(private val context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 when (summarizer().checkFeatureStatus().await()) {
+                    FeatureStatus.UNAVAILABLE -> error = "Gemini Nano summarization is not available on this device."
                     FeatureStatus.AVAILABLE -> options += SummaryProviderOption(
                         SummaryProvider.GEMINI_NANO,
                         ProviderState.READY,
@@ -94,19 +158,28 @@ internal class SummaryRepository(private val context: Context) {
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: GenAiException) {
+                error = geminiAvailabilityError(e.errorCode, e.message ?: e.javaClass.simpleName)
             } catch (e: Exception) {
                 error = "Could not check Gemini Nano availability: ${e.message ?: e.javaClass.simpleName}"
             }
         }
 
-        if (isTensorG5()) {
+        val modelSpec = currentLiteRtModelSpec()
+        if (modelSpec != null) {
             options += SummaryProviderOption(
                 SummaryProvider.LITERT_GEMMA,
-                if (isModelDownloaded()) ProviderState.READY else ProviderState.DOWNLOADABLE,
-                "Gemma 3 1B · Tensor G5 NPU · 1.65 GB",
+                if (isModelDownloaded(modelSpec)) ProviderState.READY else ProviderState.DOWNLOADABLE,
+                modelSpec.description,
             )
         }
-        ProviderDiscovery(options, error)
+        if (options.isEmpty() && error != null && modelSpec == null) {
+            error = "$error The alternate LiteRT model requires a supported Tensor G3 or Tensor G5 device, so no compatible summarizer is currently available."
+        }
+        ProviderDiscovery(
+            options,
+            withAlternativeProviderHint(error, options.any { it.provider != SummaryProvider.GEMINI_NANO }),
+        )
     }
 
     suspend fun downloadGeminiNano(onProgress: (Long, Long) -> Unit): Long {
@@ -140,16 +213,19 @@ internal class SummaryRepository(private val context: Context) {
     }
 
     suspend fun downloadLiteRtModel(onProgress: (Long, Long) -> Unit): Long = withContext(Dispatchers.IO) {
-        if (!isTensorG5()) throw IllegalStateException("The LiteRT model is only built for Tensor G5 devices.")
+        val modelSpec = currentLiteRtModelSpec()
+            ?: throw IllegalStateException("The LiteRT model is not available for this device.")
+        val modelFile = modelFile(modelSpec)
+        val modelHashFile = modelHashFile(modelSpec)
         modelFile.parentFile?.mkdirs()
-        val temporaryFile = File(modelFile.parentFile, "$MODEL_FILE_NAME.download")
+        val temporaryFile = File(modelFile.parentFile, "${modelSpec.fileName}.download")
         var existingBytes = temporaryFile.length()
-        if (existingBytes > MODEL_SIZE_BYTES) {
+        if (existingBytes > modelSpec.sizeBytes) {
             if (!temporaryFile.delete()) throw IllegalStateException("Could not clear the incomplete model download.")
             existingBytes = 0
         }
         val started = SystemClock.elapsedRealtime()
-        if (existingBytes == MODEL_SIZE_BYTES) {
+        if (existingBytes == modelSpec.sizeBytes) {
             val digest = MessageDigest.getInstance("SHA-256")
             temporaryFile.inputStream().use { input ->
                 val buffer = ByteArray(1024 * 1024)
@@ -160,12 +236,10 @@ internal class SummaryRepository(private val context: Context) {
                     digest.update(buffer, 0, count)
                 }
             }
-            if (digest.digest().toHex() == MODEL_SHA256) {
-                if (!temporaryFile.renameTo(modelFile)) {
-                    throw IllegalStateException("Could not save the downloaded model.")
-                }
-                modelHashFile.writeText(MODEL_SHA256)
-                onProgress(MODEL_SIZE_BYTES, MODEL_SIZE_BYTES)
+            val downloadedHash = digest.digest().toHex()
+            if (downloadedHash == modelSpec.sha256) {
+                installVerifiedModel(temporaryFile, modelFile, modelHashFile, downloadedHash)
+                onProgress(modelSpec.sizeBytes, modelSpec.sizeBytes)
                 return@withContext SystemClock.elapsedRealtime() - started
             }
             if (!temporaryFile.delete()) {
@@ -173,13 +247,14 @@ internal class SummaryRepository(private val context: Context) {
             }
             existingBytes = 0
         }
-        val requiredBytes = MODEL_SIZE_BYTES - existingBytes + MIN_FREE_SPACE_BYTES
+        removePreviousTensorG3NpuModelIfPresent(modelSpec)
+        val requiredBytes = modelSpec.sizeBytes - existingBytes + MIN_FREE_SPACE_BYTES
         val availableBytes = StatFs(context.noBackupFilesDir.absolutePath).availableBytes
         if (availableBytes < requiredBytes) {
             throw IllegalStateException("More free storage is required to finish downloading the LiteRT model.")
         }
 
-        val connection = URL(MODEL_URL).openConnection() as HttpURLConnection
+        val connection = URL(modelSpec.downloadUrl).openConnection() as HttpURLConnection
         connection.apply {
             instanceFollowRedirects = true
             connectTimeout = 30_000
@@ -203,7 +278,7 @@ internal class SummaryRepository(private val context: Context) {
                     throw IllegalStateException("The model server returned an invalid partial download.")
                 }
             }
-            val expectedResponseBytes = MODEL_SIZE_BYTES - offset
+            val expectedResponseBytes = modelSpec.sizeBytes - offset
             if (connection.contentLengthLong > 0 && connection.contentLengthLong != expectedResponseBytes) {
                 throw IllegalStateException("The model source returned an unexpected file size.")
             }
@@ -221,7 +296,7 @@ internal class SummaryRepository(private val context: Context) {
                 }
             }
             var total = offset
-            onProgress(total, MODEL_SIZE_BYTES)
+            onProgress(total, modelSpec.sizeBytes)
             connection.inputStream.use { input ->
                 FileOutputStream(temporaryFile, offset > 0).use { output ->
                     val buffer = ByteArray(1024 * 1024)
@@ -230,23 +305,21 @@ internal class SummaryRepository(private val context: Context) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         total += count
-                        if (total > MODEL_SIZE_BYTES) throw IllegalStateException("The downloaded model is larger than expected.")
+                        if (total > modelSpec.sizeBytes) throw IllegalStateException("The downloaded model is larger than expected.")
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
-                        onProgress(total, MODEL_SIZE_BYTES)
+                        onProgress(total, modelSpec.sizeBytes)
                     }
                     output.fd.sync()
                 }
             }
-            if (total != MODEL_SIZE_BYTES || digest.digest().toHex() != MODEL_SHA256) {
+            val downloadedHash = digest.digest().toHex()
+            if (total != modelSpec.sizeBytes || downloadedHash != modelSpec.sha256) {
                 temporaryFile.delete()
                 throw IllegalStateException("The downloaded model failed its size or integrity check.")
             }
-            if (!temporaryFile.renameTo(modelFile)) {
-                throw IllegalStateException("Could not save the downloaded model.")
-            }
-            modelHashFile.writeText(MODEL_SHA256)
-            onProgress(total, MODEL_SIZE_BYTES)
+            installVerifiedModel(temporaryFile, modelFile, modelHashFile, downloadedHash)
+            onProgress(total, modelSpec.sizeBytes)
             SystemClock.elapsedRealtime() - started
         } finally {
             connection.disconnect()
@@ -265,6 +338,10 @@ internal class SummaryRepository(private val context: Context) {
 
     suspend fun removeLiteRtModel() = liteRtMutex.withLock {
         withContext(Dispatchers.IO) {
+            val modelSpec = currentLiteRtModelSpec()
+                ?: throw IllegalStateException("The LiteRT model is not available for this device.")
+            val modelFile = modelFile(modelSpec)
+            val modelHashFile = modelHashFile(modelSpec)
             synchronized(lock) {
                 liteRtEngine?.let { engine ->
                     if (engine.isInitialized()) engine.close()
@@ -330,15 +407,16 @@ internal class SummaryRepository(private val context: Context) {
         articleText: String,
         onText: (String) -> Unit,
     ): SummaryRunResult = liteRtMutex.withLock {
-        if (!isTensorG5()) throw IllegalStateException("The LiteRT model is only built for Tensor G5 devices.")
-        ensureModelIntegrity()
-        val (engine, initializationMs) = getLiteRtEngine()
+        val modelSpec = currentLiteRtModelSpec()
+            ?: throw IllegalStateException("The LiteRT model is not available for this device.")
+        ensureModelIntegrity(modelSpec)
+        val (engine, initializationMs) = getLiteRtEngine(modelSpec)
         val conversation = engine.createConversation(
             ConversationConfig(
                 systemInstruction = Contents.of(
                     "You summarize news articles accurately. Do not add facts not present in the article.",
                 ),
-                maxOutputToken = MAX_OUTPUT_TOKENS,
+                maxOutputToken = modelSpec.maxOutputTokens,
             ),
         )
         val output = StringBuilder()
@@ -350,7 +428,7 @@ internal class SummaryRepository(private val context: Context) {
         val inferenceStarted = SystemClock.elapsedRealtime()
         try {
             withContext(Dispatchers.IO) {
-                conversation.sendMessageAsync(prompt, maxOutputToken = MAX_OUTPUT_TOKENS).collect { message ->
+                conversation.sendMessageAsync(prompt, maxOutputToken = modelSpec.maxOutputTokens).collect { message ->
                     output.append(message.toString())
                     onText(output.toString())
                 }
@@ -363,33 +441,77 @@ internal class SummaryRepository(private val context: Context) {
         SummaryRunResult(summary, initializationMs, SystemClock.elapsedRealtime() - inferenceStarted)
     }
 
-    private suspend fun getLiteRtEngine(): Pair<Engine, Long> = withContext(Dispatchers.IO) {
+    private suspend fun getLiteRtEngine(modelSpec: LiteRtModelSpec): Pair<Engine, Long> = withContext(Dispatchers.IO) {
         synchronized(lock) {
             liteRtEngine?.takeIf(Engine::isInitialized)?.let { return@withContext it to 0L }
-            val engine = Engine(
-                EngineConfig(
-                    modelPath = modelFile.absolutePath,
-                    backend = Backend.NPU(context.applicationInfo.nativeLibraryDir),
-                    cacheDir = context.cacheDir.absolutePath,
-                ),
-            )
             val started = SystemClock.elapsedRealtime()
-            try {
-                engine.initialize()
-            } catch (e: Exception) {
-                if (engine.isInitialized()) engine.close()
-                throw IllegalStateException("Could not initialize the Tensor G5 NPU model: ${e.message ?: e.javaClass.simpleName}", e)
+            var lastFailure: Throwable? = null
+            for (executionBackend in modelSpec.backends) {
+                val engine = try {
+                    Engine(
+                        EngineConfig(
+                            modelPath = modelFile(modelSpec).absolutePath,
+                            backend = backendFor(executionBackend),
+                            cacheDir = context.cacheDir.absolutePath,
+                        ),
+                    )
+                } catch (e: Exception) {
+                    lastFailure?.let(e::addSuppressed)
+                    lastFailure = e
+                    continue
+                } catch (e: LinkageError) {
+                    lastFailure?.let(e::addSuppressed)
+                    lastFailure = e
+                    continue
+                }
+                try {
+                    engine.initialize()
+                    liteRtEngine = engine
+                    return@withContext engine to (SystemClock.elapsedRealtime() - started)
+                } catch (e: CancellationException) {
+                    closeFailedEngine(engine, e)
+                    throw e
+                } catch (e: Exception) {
+                    closeFailedEngine(engine, e)
+                    lastFailure?.let(e::addSuppressed)
+                    lastFailure = e
+                } catch (e: LinkageError) {
+                    closeFailedEngine(engine, e)
+                    lastFailure?.let(e::addSuppressed)
+                    lastFailure = e
+                }
             }
-            liteRtEngine = engine
-            engine to (SystemClock.elapsedRealtime() - started)
+            val failure = lastFailure ?: IllegalStateException("No LiteRT execution backend is configured.")
+            throw IllegalStateException(
+                "Could not initialize the ${modelSpec.target} model: ${failure.message ?: failure.javaClass.simpleName}",
+                failure,
+            )
         }
     }
 
-    private suspend fun ensureModelIntegrity() = withContext(Dispatchers.IO) {
-        if (!modelFile.isFile || modelFile.length() != MODEL_SIZE_BYTES) {
+    private fun backendFor(backend: LiteRtExecutionBackend): Backend = when (backend) {
+        LiteRtExecutionBackend.CPU -> Backend.CPU()
+        LiteRtExecutionBackend.GPU -> Backend.GPU()
+        LiteRtExecutionBackend.NPU -> Backend.NPU(context.applicationInfo.nativeLibraryDir)
+    }
+
+    private fun closeFailedEngine(engine: Engine, failure: Throwable) {
+        try {
+            engine.close()
+        } catch (closeFailure: Exception) {
+            failure.addSuppressed(closeFailure)
+        } catch (closeFailure: LinkageError) {
+            failure.addSuppressed(closeFailure)
+        }
+    }
+
+    private suspend fun ensureModelIntegrity(modelSpec: LiteRtModelSpec) = withContext(Dispatchers.IO) {
+        val modelFile = modelFile(modelSpec)
+        val modelHashFile = modelHashFile(modelSpec)
+        if (!modelFile.isFile || modelFile.length() != modelSpec.sizeBytes) {
             throw IllegalStateException("Download the LiteRT model before using it.")
         }
-        if (modelHashFile.isFile && modelHashFile.readText() == MODEL_SHA256) return@withContext
+        if (modelHashFile.isFile && modelHashFile.readText() == modelSpec.sha256) return@withContext
 
         val digest = MessageDigest.getInstance("SHA-256")
         modelFile.inputStream().use { input ->
@@ -401,12 +523,12 @@ internal class SummaryRepository(private val context: Context) {
                 digest.update(buffer, 0, count)
             }
         }
-        if (digest.digest().toHex() != MODEL_SHA256) {
+        if (digest.digest().toHex() != modelSpec.sha256) {
             modelFile.delete()
             modelHashFile.delete()
             throw IllegalStateException("The saved LiteRT model failed its integrity check. Download it again.")
         }
-        modelHashFile.writeText(MODEL_SHA256)
+        modelHashFile.writeText(modelSpec.sha256)
     }
 
     private fun summarizer(language: Int = SummarizerOptions.Language.ENGLISH): Summarizer = synchronized(lock) {
@@ -421,22 +543,61 @@ internal class SummaryRepository(private val context: Context) {
         }
     }
 
-    private fun isModelDownloaded(): Boolean =
-        modelFile.isFile && modelFile.length() == MODEL_SIZE_BYTES
+    private fun isModelDownloaded(modelSpec: LiteRtModelSpec): Boolean {
+        val modelFile = modelFile(modelSpec)
+        return modelFile.isFile && modelFile.length() == modelSpec.sizeBytes
+    }
 
-    private fun isTensorG5(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            Build.SOC_MODEL.contains("Tensor G5", ignoreCase = true) &&
-            Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
+    private fun removePreviousTensorG3NpuModelIfPresent(modelSpec: LiteRtModelSpec) {
+        if (modelSpec != tensorG3Model) return
+        val previousModelFile = modelFile(modelSpec)
+        val previousHashFile = modelHashFile(modelSpec)
+        if (previousModelFile.length() != LEGACY_TENSOR_G3_MODEL_SIZE_BYTES ||
+            !previousHashFile.isFile ||
+            previousHashFile.readText() != LEGACY_TENSOR_G3_MODEL_SHA256
+        ) {
+            return
+        }
+        if (!previousModelFile.delete()) {
+            throw IllegalStateException("Could not remove the incompatible previous Tensor G3 model.")
+        }
+        previousHashFile.delete()
+    }
+
+    private fun installVerifiedModel(
+        temporaryFile: File,
+        modelFile: File,
+        modelHashFile: File,
+        sha256: String,
+    ) {
+        if (modelFile.exists() && !modelFile.delete()) {
+            throw IllegalStateException("Could not replace the previous LiteRT model.")
+        }
+        if (!temporaryFile.renameTo(modelFile)) {
+            throw IllegalStateException("Could not save the downloaded model.")
+        }
+        modelHashFile.writeText(sha256)
+    }
+
+    private fun currentLiteRtModelSpec(): LiteRtModelSpec? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return liteRtModelSpecForDevice(
+            socModel = Build.SOC_MODEL,
+            sdkInt = Build.VERSION.SDK_INT,
+            supportedAbis = Build.SUPPORTED_ABIS.toSet(),
+        )
+    }
+
+    private fun modelFile(modelSpec: LiteRtModelSpec): File =
+        File(File(context.noBackupFilesDir, "models"), modelSpec.fileName)
+
+    private fun modelHashFile(modelSpec: LiteRtModelSpec): File =
+        File(modelFile(modelSpec).parentFile, "${modelSpec.fileName}.sha256")
 
     private companion object {
-        const val MODEL_FILE_NAME = "gemma3-1b-tensor-g5.litertlm"
-        const val MODEL_SIZE_BYTES = 1_653_210_512L
         const val MIN_FREE_SPACE_BYTES = 100L * 1024 * 1024
-        const val MAX_OUTPUT_TOKENS = 160
-        const val MODEL_SHA256 = "744cc04e312dcccf4c6bcadc47269a8bef050636037ba073e68eac9bc7cba093"
-        const val MODEL_URL =
-            "https://huggingface.co/litert-community/Gemma3-1B-IT-Tensor-NPU/resolve/c8d7806dc0b810ccbd51286dd977dd0688efff6f/Gemma3-1B-IT_int8_aot_ekv4096_G5.litertlm"
+        const val LEGACY_TENSOR_G3_MODEL_SIZE_BYTES = 874_631_968L
+        const val LEGACY_TENSOR_G3_MODEL_SHA256 = "43f1b935cc24fb2e636f3ef910ad02ee838cebe2393900da3d2a629ffd091c3e"
     }
 }
 

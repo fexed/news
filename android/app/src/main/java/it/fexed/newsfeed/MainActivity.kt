@@ -419,7 +419,12 @@ private fun SummarySheet(
             }
 
             if (summary.providerError != null && summary.providerError != summary.error) {
-                Text(summary.providerError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                val alternativeAvailable = summary.providers.any { it.provider != SummaryProvider.GEMINI_NANO }
+                Text(
+                    summary.providerError,
+                    color = if (alternativeAvailable) Color.Gray else MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
             if (summary.error != null) {
                 Text(summary.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -448,7 +453,11 @@ private fun SummarySheet(
                         )
                     } else {
                         Text(
-                            "Community-built G5 model; not verified by its publisher on Pixel 10. Gemma terms apply.",
+                            if (option.description.startsWith("Tensor G3 GPU/CPU")) {
+                                "Community Gemma 3 1B model. GPU is preferred, with CPU fallback if initialization fails. Any previous Tensor G3 NPU download is replaced after this model downloads. Performance has not been verified on this device. Gemma terms apply."
+                            } else {
+                                "Community-built, hardware-specific model. Its runtime compatibility and 15-second performance have not been verified on this device. Gemma terms apply."
+                            },
                             color = Color.Gray,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -484,12 +493,7 @@ private fun SummarySheet(
                     SummaryPhase.DOWNLOAD_REQUIRED -> {
                         if (selectedOption?.provider == SummaryProvider.LITERT_GEMMA) {
                             Text(
-                                "The model is stored only on this device. Download size: 1.65 GB. It will run on the Tensor G5 NPU.",
-                                color = Color.Gray,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Text(
-                                "This community model is not verified by its publisher on Pixel 10. By downloading, you agree to the Gemma terms.",
+                                "The optional Gemma 3 1B model (${selectedOption.description}) is stored only on this device. This community model is experimental on this hardware. By downloading, you agree to the Gemma terms.",
                                 color = Color.Gray,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -502,7 +506,7 @@ private fun SummarySheet(
                                 Text("Review Gemma terms")
                             }
                             Button(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
-                                Text("Download Gemma model (1.65 GB)")
+                                Text("Download Gemma model")
                             }
                         } else {
                             Text(

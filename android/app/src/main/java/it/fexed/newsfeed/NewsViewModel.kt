@@ -7,7 +7,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -94,37 +93,9 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     private val requestedReadTimeIds = mutableSetOf<String>()
     private var articleText: ArticleText? = null
     private var articleFetchMs: Long? = null
-    private val providerDiscovery = viewModelScope.async {
-        summaryRepo.discoverProviders()
-    }
 
     init {
         refresh()
-        viewModelScope.launch {
-            try {
-                val discovery = providerDiscovery.await()
-                _state.update {
-                    it.copy(
-                        summary = it.summary.copy(
-                            providers = discovery.options,
-                            providersLoading = false,
-                            providerError = discovery.error,
-                        ),
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        summary = it.summary.copy(
-                            providersLoading = false,
-                            providerError = "Could not check on-device summarizers: ${e.message ?: e.javaClass.simpleName}",
-                        ),
-                    )
-                }
-            }
-        }
     }
 
     fun setScope(scope: Scope) {
@@ -189,7 +160,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(summary = SummaryUiState(item = item, phase = SummaryPhase.CHECKING_PROVIDERS)) }
         summaryJob = viewModelScope.launch {
             try {
-                val discovery = providerDiscovery.await()
+                val discovery = summaryRepo.discoverProviders()
                 updateSummary { it.copy(providers = discovery.options, providersLoading = false, providerError = discovery.error) }
                 if (discovery.options.isEmpty()) {
                     failSummary(discovery.error ?: "No on-device summarizer is available on this device.")
