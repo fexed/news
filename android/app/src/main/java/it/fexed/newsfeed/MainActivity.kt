@@ -11,8 +11,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -111,11 +113,27 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
     val context = LocalContext.current
     var query by remember { mutableStateOf(state.query) }
     val listState = rememberLazyListState()
-    val shimmerBrush = if (state.loading) rememberShimmerBrush() else null
+    val isRefreshing = state.loading && !state.showingToRead
+    val isLoadingToRead = state.showingToRead && state.savedItemsLoading
+    val shimmerBrush = if (isRefreshing || isLoadingToRead) rememberShimmerBrush() else null
     val topicScopes = topicOptions(state.feed?.topics.orEmpty()).map { it.second }
     val swipeThreshold = 64.dp
+    val visibleItems = if (state.showingToRead) {
+        state.savedItems.filter { item ->
+            state.query.isBlank() ||
+                item.title.contains(state.query, ignoreCase = true) ||
+                item.source.contains(state.query, ignoreCase = true)
+        }
+    } else {
+        state.feed?.items.orEmpty()
+    }
+    val listModifier = if (state.showingToRead) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier.fillMaxSize().topicSwipeGesture(state.scope, topicScopes, swipeThreshold, vm::setScope)
+    }
 
-    LaunchedEffect(state.requestId) {
+    LaunchedEffect(state.showingToRead, state.requestId) {
         listState.animateScrollToItem(0)
     }
 
@@ -129,13 +147,61 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
             Text(BuildConfig.APP_NAME, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
             Stats(state, shimmerBrush, Modifier.weight(1f))
         }
-        TopicChips(state.scope, state.feed?.topics.orEmpty(), vm::setScope)
-        SinceChips(state.since, vm::setSince)
-        PullToRefreshBox(isRefreshing = state.loading, onRefresh = { vm.refresh(force = true) }, modifier = Modifier.weight(1f)) {
+        TopicChips(
+            scope = state.scope,
+            topics = state.feed?.topics.orEmpty(),
+            showingToRead = state.showingToRead,
+            savedItemCount = state.savedItems.size,
+            onSelect = vm::setScope,
+            onSelectToRead = vm::showToReadList,
+        )
+        if (!state.showingToRead) {
+            SinceChips(state.since, vm::setSince)
+        }
+        if (state.selectedItems.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "${state.selectedItems.size} selected",
+                    color = Color.Gray,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    enabled = !state.savedItemsSaving,
+                    onClick = if (state.showingToRead) vm::removeSelectedFromReadList else vm::addSelectedToReadList,
+                ) {
+                    Text(if (state.showingToRead) "Remove from list" else "Add to list")
+                }
+                TextButton(
+                    enabled = !state.savedItemsSaving,
+                    onClick = vm::clearItemSelection,
+                ) {
+                    Text("Cancel")
+                }
+            }
+        }
+        state.savedItemsError?.let { error ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            ) {
+                Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                if (state.showingToRead && !state.savedItemsLoading) {
+                    TextButton(onClick = vm::retryLoadSavedItems) { Text("Retry") }
+                }
+            }
+        }
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { vm.refresh(force = true) },
+            modifier = Modifier.weight(1f),
+        ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize()
-                    .topicSwipeGesture(state.scope, topicScopes, swipeThreshold, vm::setScope),
+                modifier = listModifier,
             ) {
                 item(key = "search") {
                     OutlinedTextField(
@@ -152,17 +218,32 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                     items(2, key = { "loading-$it" }) {
                         LoadingHeadline(shimmerBrush)
                     }
-                } else if (state.feed?.items?.isEmpty() == true) {
+                } else if (state.showingToRead && state.savedItemsError != null && state.savedItems.isEmpty()) {
+                    item(key = "saved-list-error") {
+                        Box(
+                            Modifier.fillMaxWidth().fillParentMaxHeight(0.75f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "The To read list could not be loaded.",
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(24.dp),
+                            )
+                        }
+                    }
+                } else if (visibleItems.isEmpty() && (state.showingToRead || state.feed?.items?.isEmpty() == true)) {
                     item(key = "empty-state") {
                         Box(
                             Modifier.fillMaxWidth().fillParentMaxHeight(0.75f),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (state.query.isBlank()) {
-                                    "No posts in the selected timeframe"
-                                } else {
-                                    "No posts match your search in the selected timeframe"
+                                text = when {
+                                    state.showingToRead && state.query.isNotBlank() -> "No saved stories match your search"
+                                    state.showingToRead -> "Your To read list is empty"
+                                    state.query.isBlank() -> "No posts in the selected timeframe"
+                                    else -> "No posts match your search in the selected timeframe"
                                 },
                                 color = Color.Gray,
                                 fontSize = 14.sp,
@@ -172,15 +253,22 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                         }
                     }
                 } else {
-                    items(state.feed?.items.orEmpty(), key = { it.id }) { item ->
+                    items(visibleItems, key = { it.id }) { item ->
                         HeadlineRow(
                             item = item,
                             opened = item.id in state.openedIds,
                             readTimeMinutes = state.readTimeMinutes[item.id],
+                            selected = item.id in state.selectedItems,
+                            selectionMode = state.selectedItems.isNotEmpty(),
                             onClick = {
-                                vm.markOpened(item.id)
-                                CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
+                                if (state.selectedItems.isNotEmpty()) {
+                                    vm.toggleItemSelection(item)
+                                } else {
+                                    vm.markOpened(item.id)
+                                    CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
+                                }
                             },
+                            onLongClick = { vm.toggleItemSelection(item) },
                             onSummarize = { vm.summarize(item) },
                             onReadTimeRequested = { vm.loadReadingTime(item) },
                         )
@@ -224,17 +312,31 @@ private fun SinceChips(since: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
-private fun TopicChips(scope: Scope, topics: List<Topic>, onSelect: (Scope) -> Unit) {
+private fun TopicChips(
+    scope: Scope,
+    topics: List<Topic>,
+    showingToRead: Boolean,
+    savedItemCount: Int,
+    onSelect: (Scope) -> Unit,
+    onSelectToRead: () -> Unit,
+) {
     val chips = topicOptions(topics)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
+        item {
+            FilterChip(
+                selected = showingToRead,
+                onClick = onSelectToRead,
+                label = { Text("To read ($savedItemCount)") },
+            )
+        }
         items(chips) { (label, value) ->
-            var isSelected = scope == value
-            if (scope == Scope.Default) {
-                isSelected =
-                    value == Scope.Default ||
+            val isSelected = !showingToRead && if (scope == Scope.Default) {
+                value == Scope.Default ||
                     value == Scope.One("ai") ||
                     value == Scope.One("tech") ||
                     value == Scope.One("space")
+            } else {
+                scope == value
             }
             FilterChip(selected = isSelected, onClick = { onSelect(value) }, label = { Text(label) })
         }
@@ -288,12 +390,16 @@ private fun Stats(state: UiState, shimmerBrush: Brush?, modifier: Modifier = Mod
         return
     }
 
-    val text = state.error ?: state.feed?.stats?.let {
-        "%.1fs · %s · %d feeds".format(it.fetchSeconds, human(it.bytes), it.sourcesOk)
-    } ?: ""
+    val text = if (state.showingToRead) {
+        "${state.savedItems.size} saved"
+    } else {
+        state.error ?: state.feed?.stats?.let {
+            "%.1fs · %s · %d feeds".format(it.fetchSeconds, human(it.bytes), it.sourcesOk)
+        } ?: ""
+    }
     Text(
         text,
-        color = if (state.error != null) MaterialTheme.colorScheme.error else Color.Gray,
+        color = if (!state.showingToRead && state.error != null) MaterialTheme.colorScheme.error else Color.Gray,
         fontSize = 12.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -350,11 +456,15 @@ private fun LoadingHeadline(brush: Brush) {
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun HeadlineRow(
     item: Item,
     opened: Boolean,
     readTimeMinutes: Int?,
+    selected: Boolean,
+    selectionMode: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onSummarize: () -> Unit,
     onReadTimeRequested: () -> Unit,
 ) {
@@ -369,12 +479,22 @@ private fun HeadlineRow(
         }
     }
     Column(
-        Modifier.fillMaxWidth().clickable(onClick = onClick)
+        Modifier.fillMaxWidth()
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(meta, fontSize = 12.sp)
-            Text(item.title, color = if (opened) Color(0xFF888888) else Color(0xFFD0D0D0), fontSize = 16.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            if (selectionMode) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onClick() },
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(meta, fontSize = 12.sp)
+                Text(item.title, color = if (opened) Color(0xFF888888) else Color(0xFFD0D0D0), fontSize = 16.sp)
+            }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(

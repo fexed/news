@@ -91,11 +91,16 @@ The APKs are written to:
 
 Install either APK with `adb install -r <path-to-apk>`. `newscore.collect_json`
 accepts the flavor's profile, so topic chips and feeds are supplied by the
-matching Python profile. The app remembers opened stories locally, dims them in
-the list, and supports search, pull-to-refresh, topic selection, and age filters
-of `2h`, `8h`, `1d`, and `7d`. Search matches headline text and source names;
-swiping left or right across the list switches to the next or previous topic.
-Both Android flavors default to `2h`; the terminal reader defaults to `7d`.
+matching Python profile. The app remembers opened stories locally and dims them
+in the list. Long-press headlines to select one or more and add them to the
+persistent local **To read** list; its separate view keeps saved stories across
+feed refreshes and topic/timeframe changes, and supports selecting and removing
+stories. The **To read** chip appears before the topic chips; select a topic to
+return to that feed. Fexed and Chiara keep separate lists. The app also
+supports search, pull-to-refresh, topic selection, and age filters of `2h`,
+`8h`, `1d`, and `7d`. Search matches headline text and source names; swiping
+left or right across the feed switches to the next or previous topic. Both
+Android flavors default to `2h`; the terminal reader defaults to `7d`.
 
 Each flavor has its own app label and launcher icon. Fexed keeps the
 Windows-95-style news icon; Chiara has a crocodile-with-glasses icon. Their

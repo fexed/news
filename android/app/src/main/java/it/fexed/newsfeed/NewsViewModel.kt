@@ -33,6 +33,12 @@ data class UiState(
     val requestId: Long = 0,
     val openedIds: Set<String> = emptySet(),
     val readTimeMinutes: Map<String, Int> = emptyMap(),
+    val savedItems: List<Item> = emptyList(),
+    val showingToRead: Boolean = false,
+    val selectedItems: Map<String, Item> = emptyMap(),
+    val savedItemsLoading: Boolean = true,
+    val savedItemsSaving: Boolean = false,
+    val savedItemsError: String? = null,
     val summary: SummaryUiState = SummaryUiState(),
 )
 
@@ -81,6 +87,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = NewsRepository(app)
     private val articleTextRepo = ArticleTextRepository(app)
+    private val savedItemsRepo = SavedItemsRepository(app)
     private val summaryRepo = SummaryRepository(app)
     private val preferences = app.getSharedPreferences("news", Application.MODE_PRIVATE)
     private val _state = MutableStateFlow(
@@ -88,6 +95,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var job: Job? = null
+    private var savedItemsJob: Job? = null
     private var summaryJob: Job? = null
     private val readTimeSemaphore = Semaphore(3)
     private val requestedReadTimeIds = mutableSetOf<String>()
@@ -96,21 +104,67 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refresh()
+        loadSavedItems()
     }
 
     fun setScope(scope: Scope) {
-        _state.update { it.copy(scope = scope) }
+        _state.update {
+            it.copy(
+                scope = scope,
+                showingToRead = false,
+                selectedItems = emptyMap(),
+            )
+        }
         refresh()
     }
 
     fun setQuery(query: String) {
-        _state.update { it.copy(query = query) }
-        refresh()
+        _state.update { it.copy(query = query, selectedItems = emptyMap()) }
+        if (!_state.value.showingToRead) refresh()
     }
 
     fun setSince(since: String) {
-        _state.update { it.copy(since = since) }
+        _state.update { it.copy(since = since, selectedItems = emptyMap()) }
         refresh()
+    }
+
+    fun showToReadList() {
+        _state.update {
+            it.copy(
+                showingToRead = true,
+                selectedItems = emptyMap(),
+            )
+        }
+    }
+
+    fun retryLoadSavedItems() {
+        if (_state.value.savedItemsLoading || _state.value.savedItemsSaving) return
+        loadSavedItems()
+    }
+
+    fun toggleItemSelection(item: Item) {
+        if (_state.value.savedItemsSaving) return
+        _state.update {
+            it.copy(
+                selectedItems = toggleSelectedItem(it.selectedItems, item),
+            )
+        }
+    }
+
+    fun clearItemSelection() {
+        _state.update { it.copy(selectedItems = emptyMap()) }
+    }
+
+    fun addSelectedToReadList() {
+        val selected = _state.value.selectedItems.values.toList()
+        if (selected.isEmpty() || _state.value.showingToRead) return
+        updateSavedItems { savedItemsRepo.add(selected) }
+    }
+
+    fun removeSelectedFromReadList() {
+        val selectedIds = _state.value.selectedItems.keys
+        if (selectedIds.isEmpty() || !_state.value.showingToRead) return
+        updateSavedItems { savedItemsRepo.remove(selectedIds) }
     }
 
     fun markOpened(id: String) {
@@ -137,6 +191,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh(force: Boolean = false) {
         val s = _state.value
+        if (s.showingToRead) return
         _state.update { it.copy(loading = true, error = null, requestId = it.requestId + 1) }
         job?.cancel()
         job = viewModelScope.launch {
@@ -306,9 +361,66 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        savedItemsJob?.cancel()
         summaryJob?.cancel()
         summaryRepo.close()
         super.onCleared()
+    }
+
+    private fun loadSavedItems() {
+        savedItemsJob?.cancel()
+        _state.update { it.copy(savedItemsLoading = true, savedItemsError = null) }
+        savedItemsJob = viewModelScope.launch {
+            try {
+                val items = savedItemsRepo.load()
+                _state.update {
+                    it.copy(
+                        savedItems = items,
+                        savedItemsLoading = false,
+                        savedItemsError = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        savedItemsLoading = false,
+                        savedItemsError = "Could not load the To read list: ${e.message ?: e.javaClass.simpleName}",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updateSavedItems(operation: suspend () -> List<Item>) {
+        val state = _state.value
+        if (state.savedItemsSaving) return
+        _state.update { it.copy(savedItemsSaving = true, savedItemsError = null) }
+        viewModelScope.launch {
+            try {
+                savedItemsJob?.join()
+                val items = operation()
+                _state.update {
+                    it.copy(
+                        savedItems = items,
+                        selectedItems = emptyMap(),
+                        savedItemsSaving = false,
+                        savedItemsError = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(savedItemsSaving = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        savedItemsSaving = false,
+                        savedItemsError = "Could not update the To read list: ${e.message ?: e.javaClass.simpleName}",
+                    )
+                }
+            }
+        }
     }
 
     private fun selectProvider(provider: SummaryProvider, rememberChoice: Boolean) {
@@ -325,6 +437,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
                 metrics = it.metrics.copy(modelInitializationMs = null, inferenceMs = null),
             )
         }
+
         val option = summary.providers.first { it.provider == provider }
         if (option.state == ProviderState.READY) runSummary(provider)
     }
