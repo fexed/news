@@ -200,6 +200,19 @@ class CollectTests(unittest.TestCase):
         self.assertIn(source, newscore.FEEDS)
         self.assertNotIn(source, newscore.CHIARA_FEEDS)
 
+    def test_new_fexed_sources_are_topic_mapped_and_excluded_from_chiara(self):
+        sources = [
+            ("The Conversation Science + Tech", "tech", "https://theconversation.com/uk/technology/articles.atom", 168),
+            ("The Conversation World", "world", "https://theconversation.com/uk/world/articles.atom", 114),
+            ("ESA Space News", "space", "https://www.esa.int/rss/latest-news-homepage.rss", 221),
+            ("European Central Bank", "finance", "https://www.ecb.europa.eu/rss/press.xml", 46),
+        ]
+
+        for source in sources:
+            with self.subTest(source=source[0]):
+                self.assertIn(source, newscore.FEEDS)
+                self.assertNotIn(source, newscore.CHIARA_FEEDS)
+
     def test_grep_is_case_insensitive(self):
         routes = {"spacenews.com": self.rss(("NASA launches probe", "https://s.io/1", 5), ("Other", "https://s.io/2", 6))}
         by_title = self.collect(routes, topics=["space"], grep="nasa")

@@ -96,6 +96,14 @@ FEEDS = [
     ("Punto Informatico", "local", "https://www.punto-informatico.it/feed/", 214),
     ("Repubblica", "local", "https://www.repubblica.it/rss/homepage/rss2.0.xml", 160),
 ]
+# Capture the shared World feeds before adding Fexed-only sources.
+CHIARA_SHARED_WORLD_FEEDS = [feed for feed in FEEDS if feed[1] == "world"]
+FEEDS.extend([
+    ("The Conversation Science + Tech", "tech", "https://theconversation.com/uk/technology/articles.atom", 168),
+    ("The Conversation World", "world", "https://theconversation.com/uk/world/articles.atom", 114),
+    ("ESA Space News", "space", "https://www.esa.int/rss/latest-news-homepage.rss", 221),
+    ("European Central Bank", "finance", "https://www.ecb.europa.eu/rss/press.xml", 46),
+])
 CHIARA_TOPICS = [
     ("world", "World", 114, True),
     ("nature", "Nature", 72, True),
@@ -104,7 +112,7 @@ CHIARA_TOPICS = [
     ("veterinary", "Veterinary Medicine", 208, True),
     ("chemistry", "Chemistry & Biochemistry", 45, True),
 ]
-CHIARA_FEEDS = [feed for feed in FEEDS if feed[1] == "world"] + [
+CHIARA_FEEDS = CHIARA_SHARED_WORLD_FEEDS + [
     ("Mongabay Environment", "nature", "https://news.mongabay.com/feed/?post_type=post&feedtype=bulletpoints&topic=environment", 34),
     ("ScienceDaily Environment", "nature", "https://www.sciencedaily.com/rss/top/environment.xml", 45),
     ("Botany One", "botany", "https://www.botany.one/rss/", 112),
