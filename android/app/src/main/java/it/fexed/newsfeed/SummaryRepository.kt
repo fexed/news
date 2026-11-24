@@ -105,8 +105,12 @@ internal fun liteRtModelSpecForDevice(
 internal fun withAlternativeProviderHint(error: String?, hasAlternative: Boolean): String? =
     if (error != null && hasAlternative) "$error An alternative on-device model is available." else error
 
+internal fun formatSummaryBulletMarkers(text: String): String =
+    SUMMARY_BULLET_PATTERN.replace(text, "$1•$2")
+
 // AICore can report missing feature provisioning as 606 instead of UNAVAILABLE.
 private const val AICORE_FEATURE_NOT_FOUND_ERROR_CODE = 606
+private val SUMMARY_BULLET_PATTERN = Regex("(?m)^([ \\t]*)\\*([ \\t]+)")
 
 internal fun geminiAvailabilityError(errorCode: Int, detail: String): String =
     if (errorCode == AICORE_FEATURE_NOT_FOUND_ERROR_CODE) {

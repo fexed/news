@@ -60,4 +60,12 @@ class SummaryRepositoryTest {
         )
         assertEquals(error, withAlternativeProviderHint(error, hasAlternative = false))
     }
+
+    @Test
+    fun formatsMarkdownListMarkersAsTypographicBullets() {
+        assertEquals(
+            "• First point\n  • Second point\nAn inline * stays unchanged",
+            formatSummaryBulletMarkers("* First point\n  * Second point\nAn inline * stays unchanged"),
+        )
+    }
 }

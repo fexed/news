@@ -649,10 +649,12 @@ private fun SummarySheet(
                     SummaryPhase.INITIALIZING_MODEL -> Text("Preparing the on-device model…", color = Color.Gray)
                     SummaryPhase.SUMMARIZING -> {
                         Text("Summarizing on this device…", color = Color.Gray)
-                        if (summary.text.isNotBlank()) Text(summary.text, style = MaterialTheme.typography.bodyLarge)
+                        if (summary.text.isNotBlank()) {
+                            Text(formatSummaryBulletMarkers(summary.text), style = MaterialTheme.typography.bodyLarge)
+                        }
                     }
                     SummaryPhase.COMPLETE -> {
-                        Text(summary.text, style = MaterialTheme.typography.bodyLarge)
+                        Text(formatSummaryBulletMarkers(summary.text), style = MaterialTheme.typography.bodyLarge)
                         SummaryMetricsText(summary.metrics)
                     }
                     SummaryPhase.FAILED -> {
