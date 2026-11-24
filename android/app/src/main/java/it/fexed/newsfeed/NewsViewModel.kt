@@ -161,10 +161,20 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
         updateSavedItems { savedItemsRepo.add(selected) }
     }
 
+    fun addToReadList(item: Item) {
+        if (_state.value.showingToRead || _state.value.savedItemsSaving) return
+        updateSavedItems { savedItemsRepo.add(listOf(item)) }
+    }
+
     fun removeSelectedFromReadList() {
         val selectedIds = _state.value.selectedItems.keys
         if (selectedIds.isEmpty() || !_state.value.showingToRead) return
         updateSavedItems { savedItemsRepo.remove(selectedIds) }
+    }
+
+    fun removeFromReadList(item: Item) {
+        if (!_state.value.showingToRead || _state.value.savedItemsSaving) return
+        updateSavedItems { savedItemsRepo.remove(setOf(item.id)) }
     }
 
     fun markOpened(id: String) {

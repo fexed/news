@@ -52,6 +52,54 @@ class SavedItemsRepositoryTest {
     }
 
     @Test
+    fun slowRightSwipeOnFeedStoryAddsItToReadList() {
+        assertEquals(
+            HorizontalSwipeAction.ADD_TO_READ,
+            horizontalSwipeAction(
+                distancePx = 100f,
+                elapsedMillis = 500L,
+                itemUnderFinger = true,
+                showingToRead = false,
+                topicThresholdPx = 64f,
+                itemActionThresholdPx = 88f,
+                quickFlickMaxDurationMillis = 250L,
+            ),
+        )
+    }
+
+    @Test
+    fun quickRightFlickOnFeedStoryStillChangesTopic() {
+        assertEquals(
+            HorizontalSwipeAction.PREVIOUS_TOPIC,
+            horizontalSwipeAction(
+                distancePx = 100f,
+                elapsedMillis = 150L,
+                itemUnderFinger = true,
+                showingToRead = false,
+                topicThresholdPx = 64f,
+                itemActionThresholdPx = 88f,
+                quickFlickMaxDurationMillis = 250L,
+            ),
+        )
+    }
+
+    @Test
+    fun rightSwipeOnToReadStoryRemovesIt() {
+        assertEquals(
+            HorizontalSwipeAction.REMOVE_FROM_READ,
+            horizontalSwipeAction(
+                distancePx = 100f,
+                elapsedMillis = 150L,
+                itemUnderFinger = true,
+                showingToRead = true,
+                topicThresholdPx = 64f,
+                itemActionThresholdPx = 88f,
+                quickFlickMaxDurationMillis = 250L,
+            ),
+        )
+    }
+
+    @Test
     fun rejectsInvalidSavedListJson() {
         assertThrows(SerializationException::class.java) {
             decodeSavedItems(json, "{")

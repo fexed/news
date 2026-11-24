@@ -1,6 +1,7 @@
 package it.fexed.newsfeed
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,8 +9,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -67,6 +70,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.Instant
 
@@ -120,6 +126,10 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
     var query by remember { mutableStateOf(state.query) }
+    var swipeFeedback by remember { mutableStateOf<SwipeFeedback?>(null) }
+    val updateSwipeFeedback: (SwipeFeedback?) -> Unit = remember {
+        { feedback -> swipeFeedback = feedback }
+    }
     val listState = rememberLazyListState()
     val isRefreshing = state.loading && !state.showingToRead
     val isLoadingToRead = state.showingToRead && state.savedItemsLoading
@@ -135,13 +145,28 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
     } else {
         state.feed?.items.orEmpty()
     }
-    val listModifier = if (state.showingToRead) {
-        Modifier.fillMaxSize()
-    } else {
-        Modifier.fillMaxSize().topicSwipeGesture(state.scope, topicScopes, swipeThreshold, vm::setScope)
+    val listModifier = Modifier.fillMaxSize().topicSwipeGesture(
+        listState = listState,
+        scope = state.scope,
+        topicScopes = topicScopes,
+        threshold = swipeThreshold,
+        visibleItems = visibleItems,
+        showingToRead = state.showingToRead,
+        onSelect = vm::setScope,
+        onAddToRead = vm::addToReadList,
+        onRemoveFromRead = vm::removeFromReadList,
+        onSwipeFeedbackChange = updateSwipeFeedback,
+    )
+
+    LaunchedEffect(swipeFeedback?.itemId, swipeFeedback?.settled) {
+        if (swipeFeedback?.settled == true) {
+            delay(350)
+            swipeFeedback = null
+        }
     }
 
     LaunchedEffect(state.showingToRead, state.requestId) {
+        swipeFeedback = null
         listState.animateScrollToItem(0)
     }
 
@@ -268,6 +293,8 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                             readTimeMinutes = state.readTimeMinutes[item.id],
                             selected = item.id in state.selectedItems,
                             selectionMode = state.selectedItems.isNotEmpty(),
+                            showingToRead = state.showingToRead,
+                            swipeFeedback = swipeFeedback?.takeIf { it.itemId == item.id },
                             onClick = {
                                 if (state.selectedItems.isNotEmpty()) {
                                     vm.toggleItemSelection(item)
@@ -365,29 +392,109 @@ private fun topicOptions(topics: List<Topic>): List<Pair<String, Scope>> =
     }
 
 private fun Modifier.topicSwipeGesture(
+    listState: androidx.compose.foundation.lazy.LazyListState,
     scope: Scope,
     topicScopes: List<Scope>,
     threshold: androidx.compose.ui.unit.Dp,
+    visibleItems: List<Item>,
+    showingToRead: Boolean,
     onSelect: (Scope) -> Unit,
-): Modifier = pointerInput(scope, topicScopes, threshold) {
+    onAddToRead: (Item) -> Unit,
+    onRemoveFromRead: (Item) -> Unit,
+    onSwipeFeedbackChange: (SwipeFeedback?) -> Unit,
+): Modifier = pointerInput(listState, scope, topicScopes, threshold, visibleItems, showingToRead) {
     var dragDistance = 0f
+    var dragStartedAt = 0L
+    var draggedItem: Item? = null
+    val quickFlickMaxDurationMillis = 250L
+    val itemActionThresholdPx = 88.dp.toPx()
+    val maxRevealPx = 160.dp.toPx()
     detectHorizontalDragGestures(
+        onDragStart = { start ->
+            dragDistance = 0f
+            dragStartedAt = SystemClock.uptimeMillis()
+            onSwipeFeedbackChange(null)
+            val itemKey = listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { start.y >= it.offset && start.y < it.offset + it.size }
+                ?.key
+            draggedItem = visibleItems.firstOrNull { it.id == itemKey }
+        },
         onHorizontalDrag = { change, dragAmount ->
             change.consume()
             dragDistance += dragAmount
+            val elapsedMillis = SystemClock.uptimeMillis() - dragStartedAt
+            if (
+                draggedItem != null &&
+                dragDistance > 0f &&
+                (showingToRead || elapsedMillis > quickFlickMaxDurationMillis)
+            ) {
+                onSwipeFeedbackChange(
+                    SwipeFeedback(
+                        itemId = draggedItem!!.id,
+                        offsetPx = dragDistance.coerceAtMost(maxRevealPx),
+                    )
+                )
+            } else {
+                onSwipeFeedbackChange(null)
+            }
         },
-        onDragCancel = { dragDistance = 0f },
+        onDragCancel = {
+            dragDistance = 0f
+            draggedItem = null
+            onSwipeFeedbackChange(null)
+        },
         onDragEnd = {
-            if (kotlin.math.abs(dragDistance) >= threshold.toPx() && topicScopes.isNotEmpty()) {
-                val currentIndex = topicScopes.indexOf(scope).coerceAtLeast(0)
-                val direction = if (dragDistance < 0f) 1 else -1
-                val nextIndex = (currentIndex + direction).coerceIn(0, topicScopes.lastIndex)
-                if (nextIndex != currentIndex) onSelect(topicScopes[nextIndex])
+            val action = horizontalSwipeAction(
+                distancePx = dragDistance,
+                elapsedMillis = SystemClock.uptimeMillis() - dragStartedAt,
+                itemUnderFinger = draggedItem != null,
+                showingToRead = showingToRead,
+                topicThresholdPx = threshold.toPx(),
+                itemActionThresholdPx = itemActionThresholdPx,
+                quickFlickMaxDurationMillis = quickFlickMaxDurationMillis,
+            )
+            when (action) {
+                HorizontalSwipeAction.ADD_TO_READ -> draggedItem?.let { item ->
+                    onAddToRead(item)
+                    onSwipeFeedbackChange(SwipeFeedback(item.id, maxRevealPx, settled = true))
+                }
+                HorizontalSwipeAction.REMOVE_FROM_READ -> draggedItem?.let { item ->
+                    onRemoveFromRead(item)
+                    onSwipeFeedbackChange(SwipeFeedback(item.id, maxRevealPx, settled = true))
+                }
+                HorizontalSwipeAction.NEXT_TOPIC -> {
+                    onSwipeFeedbackChange(null)
+                    selectAdjacentTopic(scope, topicScopes, 1, onSelect)
+                }
+                HorizontalSwipeAction.PREVIOUS_TOPIC -> {
+                    onSwipeFeedbackChange(null)
+                    selectAdjacentTopic(scope, topicScopes, -1, onSelect)
+                }
+                HorizontalSwipeAction.NONE -> onSwipeFeedbackChange(null)
             }
             dragDistance = 0f
+            draggedItem = null
         }
     )
 }
+
+private fun selectAdjacentTopic(
+    scope: Scope,
+    topicScopes: List<Scope>,
+    direction: Int,
+    onSelect: (Scope) -> Unit,
+) {
+    if (topicScopes.isEmpty()) return
+    val currentIndex = topicScopes.indexOf(scope).coerceAtLeast(0)
+    val nextIndex = (currentIndex + direction).coerceIn(0, topicScopes.lastIndex)
+    if (nextIndex != currentIndex) onSelect(topicScopes[nextIndex])
+}
+
+private data class SwipeFeedback(
+    val itemId: String,
+    val offsetPx: Float,
+    val settled: Boolean = false,
+)
 
 @Composable
 private fun Stats(state: UiState, shimmerBrush: Brush?, modifier: Modifier = Modifier) {
@@ -477,12 +584,19 @@ private fun HeadlineRow(
     readTimeMinutes: Int?,
     selected: Boolean,
     selectionMode: Boolean,
+    showingToRead: Boolean,
+    swipeFeedback: SwipeFeedback?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onSummarize: () -> Unit,
     onReadTimeRequested: () -> Unit,
 ) {
     LaunchedEffect(item.id) { onReadTimeRequested() }
+    val swipeOffsetPx by animateFloatAsState(
+        targetValue = swipeFeedback?.offsetPx ?: 0f,
+        animationSpec = if (swipeFeedback == null || swipeFeedback.settled) tween(160) else snap(),
+        label = "headlineSwipeOffset",
+    )
     val meta = buildAnnotatedString {
         withStyle(SpanStyle(color = Color.Gray)) { append(ago(item.published) + "  ") }
         withStyle(SpanStyle(color = xterm(item.sourceColor) ?: Color.LightGray)) { append(item.source) }
@@ -492,40 +606,67 @@ private fun HeadlineRow(
             withStyle(SpanStyle(color = Color.Gray)) { append("  ·  ${minutes}m read") }
         }
     }
-    Column(
-        Modifier.fillMaxWidth()
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            if (selectionMode) {
-                Checkbox(
-                    checked = selected,
-                    onCheckedChange = { onClick() },
+    Box(Modifier.fillMaxWidth()) {
+        if (swipeOffsetPx > 0f) {
+            Row(
+                modifier = Modifier.matchParentSize()
+                    .background(if (showingToRead) Color(0xFFC62828) else Color(0xFF1565C0))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (showingToRead) "−" else "+",
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = if (showingToRead) "Remove" else "Add to read",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
-            Column(Modifier.weight(1f)) {
-                Text(meta, fontSize = 12.sp)
-                Text(item.title, color = if (opened) Color(0xFF888888) else Color(0xFFD0D0D0), fontSize = 16.sp)
-            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TooltipBox(
-                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-                tooltip = { PlainTooltip { Text("Summarize") } },
-                state = rememberTooltipState(),
-            ) {
-                IconButton(onClick = onSummarize) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_summarize),
-                        contentDescription = "Summarize",
-                        tint = MaterialTheme.colorScheme.primary,
+        Column(
+            Modifier.fillMaxWidth()
+                .graphicsLayer { translationX = swipeOffsetPx }
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    else MaterialTheme.colorScheme.surface
+                )
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onClick() },
                     )
                 }
+                Column(Modifier.weight(1f)) {
+                    Text(meta, fontSize = 12.sp)
+                    Text(item.title, color = if (opened) Color(0xFF888888) else Color(0xFFD0D0D0), fontSize = 16.sp)
+                }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text("Summarize") } },
+                    state = rememberTooltipState(),
+                ) {
+                    IconButton(onClick = onSummarize) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_summarize),
+                            contentDescription = "Summarize",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider()
         }
-        HorizontalDivider()
     }
 }
 
