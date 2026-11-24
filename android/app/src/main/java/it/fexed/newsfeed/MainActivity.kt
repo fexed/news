@@ -281,6 +281,12 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
         SummarySheet(
             summary = state.summary,
             onDismiss = vm::dismissSummary,
+            onOpenArticle = {
+                state.summary.item?.let { item ->
+                    vm.markOpened(item.id)
+                    CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
+                }
+            },
             onSelectProvider = vm::selectSummaryProvider,
             onChangeProvider = vm::changeSummaryProvider,
             onDownload = vm::downloadSummaryModel,
@@ -513,6 +519,7 @@ private fun HeadlineRow(
 private fun SummarySheet(
     summary: SummaryUiState,
     onDismiss: () -> Unit,
+    onOpenArticle: () -> Unit,
     onSelectProvider: (SummaryProvider) -> Unit,
     onChangeProvider: () -> Unit,
     onDownload: () -> Unit,
@@ -528,7 +535,22 @@ private fun SummarySheet(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(item.title, style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = onOpenArticle, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    item.title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Start,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "↗",
+                    modifier = Modifier.padding(start = 8.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 20.sp,
+                )
+            }
             Text(item.source, color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
             if (summary.usesFeedExcerpt) {
                 Text(
