@@ -74,7 +74,9 @@ access to Gradle dependencies and news feeds. Android embeds Python 3.13 through
 Chaquopy and targets `arm64-v8a` and `x86_64`.
 
 From `android/`, running Gradle without a task builds the default **FexedDebug**
-variant. Build Chiara explicitly:
+variant. Fexed and Debug are also marked as Android Studio's defaults; an
+already selected variant may need to be changed via **Build > Select Build
+Variant** after syncing. Build Chiara explicitly:
 
 ```powershell
 .\gradlew.bat

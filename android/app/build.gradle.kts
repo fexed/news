@@ -24,6 +24,7 @@ android {
     productFlavors {
         create("fexed") {
             dimension = "edition"
+            isDefault = true
             manifestPlaceholders["appName"] = "Fexed's News Reel"
             manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher"
             buildConfigField("String", "NEWS_PROFILE", "\"fexed\"")
@@ -44,6 +45,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            isDefault = true
+        }
         release {
             isMinifyEnabled = false
         }
