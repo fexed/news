@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** What the topic chips select: the default topics, one topic id, or everything including opt-in topics. */
@@ -39,6 +41,9 @@ data class UiState(
     val savedItemsLoading: Boolean = true,
     val savedItemsSaving: Boolean = false,
     val savedItemsError: String? = null,
+    val watchedKeywords: Set<String> = emptySet(),
+    val keywordsSaving: Boolean = false,
+    val keywordsError: String? = null,
     val summary: SummaryUiState = SummaryUiState(),
 )
 
@@ -82,6 +87,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val TAG = "NewsViewModel"
         const val OPENED_IDS_KEY = "opened_story_ids"
+        const val WATCHED_KEYWORDS_KEY = "watched_keywords"
         const val SUMMARY_PROVIDER_KEY = "summary_provider"
     }
 
@@ -91,7 +97,10 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     private val summaryRepo = SummaryRepository(app)
     private val preferences = app.getSharedPreferences("news", Application.MODE_PRIVATE)
     private val _state = MutableStateFlow(
-        UiState(openedIds = preferences.getStringSet(OPENED_IDS_KEY, emptySet()).orEmpty().toSet())
+        UiState(
+            openedIds = preferences.getStringSet(OPENED_IDS_KEY, emptySet()).orEmpty().toSet(),
+            watchedKeywords = preferences.getStringSet(WATCHED_KEYWORDS_KEY, emptySet()).orEmpty().toSet(),
+        )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var job: Job? = null
@@ -153,6 +162,37 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearItemSelection() {
         _state.update { it.copy(selectedItems = emptyMap()) }
+    }
+
+    fun addWatchedKeyword(keyword: String) {
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty() || keywordAlreadyWatched(trimmed, _state.value.watchedKeywords)) {
+            _state.update { it.copy(keywordsError = "Enter a new keyword.") }
+            return
+        }
+        saveWatchedKeywords(_state.value.watchedKeywords + trimmed)
+    }
+
+    fun removeWatchedKeyword(keyword: String) {
+        saveWatchedKeywords(_state.value.watchedKeywords - keyword)
+    }
+
+    private fun saveWatchedKeywords(keywords: Set<String>) {
+        if (_state.value.keywordsSaving) return
+        _state.update { it.copy(keywordsSaving = true, keywordsError = null) }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                preferences.edit().putStringSet(WATCHED_KEYWORDS_KEY, keywords).commit()
+            }
+            if (saved) {
+                _state.update { it.copy(watchedKeywords = keywords, keywordsSaving = false) }
+            } else {
+                Log.e(TAG, "Could not save watched keywords")
+                _state.update {
+                    it.copy(keywordsSaving = false, keywordsError = "Could not save keyword watches. Please try again.")
+                }
+            }
+        }
     }
 
     fun addSelectedToReadList() {

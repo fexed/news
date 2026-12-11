@@ -104,6 +104,11 @@ supports search, pull-to-refresh, topic selection, and age filters of `2h`,
 left or right across the feed switches to the next or previous topic. Both
 Android flavors default to `2h`; the terminal reader defaults to `7d`.
 
+Use **Watches** beside headline search to add or remove keywords. Stories whose
+titles contain a watched keyword are outlined in the feed and To read list;
+matching is case-insensitive. Watches are stored locally and separately for
+each flavor.
+
 Each flavor has its own app label and launcher icon. Fexed keeps the
 Windows-95-style news icon; Chiara has a crocodile-with-glasses icon. Their
 Material accent colors are light blue and green, respectively.

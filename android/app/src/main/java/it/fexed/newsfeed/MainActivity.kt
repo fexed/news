@@ -16,6 +16,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,6 +41,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
@@ -76,6 +79,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -126,6 +131,7 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
     var query by remember { mutableStateOf(state.query) }
+    var showKeywordWatches by remember { mutableStateOf(false) }
     var swipeFeedback by remember { mutableStateOf<SwipeFeedback?>(null) }
     val updateSwipeFeedback: (SwipeFeedback?) -> Unit = remember {
         { feedback -> swipeFeedback = feedback }
@@ -237,15 +243,21 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                 modifier = listModifier,
             ) {
                 item(key = "search") {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        placeholder = { Text("Search headlines") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { vm.setQuery(query) }),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            placeholder = { Text("Search headlines") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { vm.setQuery(query) }),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { showKeywordWatches = true }) { Text("Watches") }
+                    }
                 }
                 if (shimmerBrush != null) {
                     items(2, key = { "loading-$it" }) {
@@ -293,6 +305,7 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                             readTimeMinutes = state.readTimeMinutes[item.id],
                             selected = item.id in state.selectedItems,
                             selectionMode = state.selectedItems.isNotEmpty(),
+                            watched = hasWatchedKeyword(item.title, state.watchedKeywords),
                             showingToRead = state.showingToRead,
                             swipeFeedback = swipeFeedback?.takeIf { it.itemId == item.id },
                             onClick = {
@@ -311,6 +324,16 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                 }
             }
         }
+    }
+    if (showKeywordWatches) {
+        KeywordWatchesDialog(
+            keywords = state.watchedKeywords,
+            saving = state.keywordsSaving,
+            error = state.keywordsError,
+            onAdd = vm::addWatchedKeyword,
+            onRemove = vm::removeWatchedKeyword,
+            onDismiss = { showKeywordWatches = false },
+        )
     }
     if (state.summary.item != null) {
         SummarySheet(
@@ -497,6 +520,69 @@ private data class SwipeFeedback(
 )
 
 @Composable
+private fun KeywordWatchesDialog(
+    keywords: Set<String>,
+    saving: Boolean,
+    error: String?,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+    val duplicate = input.isNotBlank() && keywordAlreadyWatched(input, keywords)
+    LaunchedEffect(keywords) {
+        if (input.isNotBlank() && keywordAlreadyWatched(input, keywords)) input = ""
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Keyword watches") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Stories with matching title text are outlined. Matching ignores case.")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Keyword") },
+                        singleLine = true,
+                        enabled = !saving,
+                        isError = duplicate,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = { if (input.isNotBlank() && !duplicate && !saving) onAdd(input) }
+                        ),
+                    )
+                    TextButton(
+                        enabled = input.isNotBlank() && !duplicate && !saving,
+                        onClick = { onAdd(input) },
+                    ) { Text("Add") }
+                }
+                if (duplicate) Text("Already watching this keyword.", color = MaterialTheme.colorScheme.error)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (keywords.isEmpty()) {
+                    Text("No keywords yet.", color = Color.Gray)
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
+                        items(keywords.sortedWith(String.CASE_INSENSITIVE_ORDER), key = { it }) { keyword ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(keyword, modifier = Modifier.weight(1f))
+                                TextButton(
+                                    enabled = !saving,
+                                    onClick = { onRemove(keyword) },
+                                    modifier = Modifier.semantics { contentDescription = "Remove $keyword" },
+                                ) { Text("Remove") }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
+}
+
+@Composable
 private fun Stats(state: UiState, shimmerBrush: Brush?, modifier: Modifier = Modifier) {
     if (shimmerBrush != null) {
         Row(
@@ -584,6 +670,7 @@ private fun HeadlineRow(
     readTimeMinutes: Int?,
     selected: Boolean,
     selectionMode: Boolean,
+    watched: Boolean,
     showingToRead: Boolean,
     swipeFeedback: SwipeFeedback?,
     onClick: () -> Unit,
@@ -635,6 +722,7 @@ private fun HeadlineRow(
                     if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                     else MaterialTheme.colorScheme.surface
                 )
+                .then(if (watched) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
         ) {
