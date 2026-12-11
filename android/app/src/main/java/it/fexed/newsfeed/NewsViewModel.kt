@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,8 +45,16 @@ data class UiState(
     val watchedKeywords: Set<String> = emptySet(),
     val keywordsSaving: Boolean = false,
     val keywordsError: String? = null,
+    val offlineStatuses: Map<String, OfflineStatus> = emptyMap(),
+    val offlineError: String? = null,
+    val offlineReader: OfflineReaderState? = null,
     val summary: SummaryUiState = SummaryUiState(),
 )
+
+enum class OfflinePhase { QUEUED, DOWNLOADING, READY, FAILED }
+
+data class OfflineStatus(val phase: OfflinePhase, val hasCopy: Boolean, val error: String? = null)
+data class OfflineReaderState(val item: Item, val text: String)
 
 enum class SummaryPhase {
     CLOSED,
@@ -94,6 +103,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = NewsRepository(app)
     private val articleTextRepo = ArticleTextRepository(app)
     private val savedItemsRepo = SavedItemsRepository(app)
+    private val offlineDownloads = OfflineDownloads(app, savedItemsRepo)
     private val summaryRepo = SummaryRepository(app)
     private val preferences = app.getSharedPreferences("news", Application.MODE_PRIVATE)
     private val _state = MutableStateFlow(
@@ -110,10 +120,17 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     private val requestedReadTimeIds = mutableSetOf<String>()
     private var articleText: ArticleText? = null
     private var articleFetchMs: Long? = null
+    private var offlineWorkInfos: List<WorkInfo> = emptyList()
 
     init {
         refresh()
         loadSavedItems()
+        viewModelScope.launch {
+            offlineDownloads.workInfos.collect { infos ->
+                offlineWorkInfos = infos
+                refreshOfflineStatuses()
+            }
+        }
     }
 
     fun setScope(scope: Scope) {
@@ -209,12 +226,55 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
     fun removeSelectedFromReadList() {
         val selectedIds = _state.value.selectedItems.keys
         if (selectedIds.isEmpty() || !_state.value.showingToRead) return
-        updateSavedItems { savedItemsRepo.remove(selectedIds) }
+        updateSavedItems { removeSavedItemsAndDownloads(selectedIds) }
     }
 
     fun removeFromReadList(item: Item) {
         if (!_state.value.showingToRead || _state.value.savedItemsSaving) return
-        updateSavedItems { savedItemsRepo.remove(setOf(item.id)) }
+        updateSavedItems { removeSavedItemsAndDownloads(setOf(item.id)) }
+    }
+
+    fun retryOfflineDownload(item: Item) {
+        viewModelScope.launch {
+            try {
+                _state.update { it.copy(offlineError = null) }
+                offlineDownloads.schedule(item.id, retry = true)
+                refreshOfflineStatuses()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not schedule offline download", e)
+                _state.update { it.copy(offlineError = "Could not schedule download: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    fun openStory(item: Item, openOnline: () -> Unit) {
+        markOpened(item.id)
+        if (_state.value.savedItems.none { it.id == item.id }) {
+            openOnline()
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val article = savedItemsRepo.readOffline(item.id)
+                if (article != null) {
+                    _state.update { it.copy(offlineReader = OfflineReaderState(item, article.text)) }
+                } else {
+                    openOnline()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not open offline article", e)
+                _state.update { it.copy(offlineError = "Could not open the offline copy: ${e.message ?: e.javaClass.simpleName}") }
+                openOnline()
+            }
+        }
+    }
+
+    fun closeOfflineReader() {
+        _state.update { it.copy(offlineReader = null) }
     }
 
     fun markOpened(id: String) {
@@ -274,7 +334,17 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
 
                 updateSummary { it.copy(phase = SummaryPhase.FETCHING_ARTICLE, error = null) }
                 val fetchStarted = SystemClock.elapsedRealtime()
-                val article = articleTextRepo.load(item, allowFeedExcerptFallback = true)
+                val stored = try {
+                    savedItemsRepo.readOffline(item.id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not read offline copy for summary", e)
+                    _state.update { it.copy(offlineError = "Could not read the offline copy: ${e.message ?: e.javaClass.simpleName}") }
+                    null
+                }
+                val article = stored?.let { articleForSummary(item, it) }
+                    ?: articleTextRepo.load(item, allowFeedExcerptFallback = true)
                 articleText = article
                 articleFetchMs = SystemClock.elapsedRealtime() - fetchStarted
                 updateSummary { it.copy(usesFeedExcerpt = article.isFeedExcerpt) }
@@ -430,6 +500,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
                         savedItemsError = null,
                     )
                 }
+                reconcileOfflineDownloads(items)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -459,6 +530,7 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
                         savedItemsError = null,
                     )
                 }
+                reconcileOfflineDownloads(items)
             } catch (e: CancellationException) {
                 _state.update { it.copy(savedItemsSaving = false) }
                 throw e
@@ -470,6 +542,77 @@ class NewsViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
+        }
+    }
+
+    private suspend fun removeSavedItemsAndDownloads(ids: Set<String>): List<Item> {
+        val generations = ids.mapNotNull { id -> savedItemsRepo.generation(id)?.let { id to it } }
+        val items = savedItemsRepo.remove(ids)
+        for ((id, generation) in generations) {
+            try {
+                offlineDownloads.cancel(id, generation)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not cancel offline download", e)
+                _state.update { it.copy(offlineError = "Could not cancel an offline download: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+        return items
+    }
+
+    private suspend fun reconcileOfflineDownloads(items: List<Item>) {
+        for (item in items) {
+            try {
+                offlineDownloads.schedule(item.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not schedule offline download", e)
+                _state.update { it.copy(offlineError = "Could not schedule offline downloads: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+        refreshOfflineStatuses()
+    }
+
+    private suspend fun refreshOfflineStatuses() {
+        try {
+            val items = _state.value.savedItems
+            val statuses = items.associate { item ->
+                val generation = savedItemsRepo.generation(item.id)
+                val failure = savedItemsRepo.offlineFailure(item.id)
+                val copy = try {
+                    savedItemsRepo.readOffline(item.id) != null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Offline copy is unreadable", e)
+                    false
+                }
+                val info = generation?.let { value ->
+                    val name = offlineWorkName(item.id, value)
+                    offlineWorkInfos.firstOrNull { name in it.tags }
+                }
+                val phase = when (info?.state) {
+                    WorkInfo.State.RUNNING -> OfflinePhase.DOWNLOADING
+                    WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> OfflinePhase.QUEUED
+                    WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> OfflinePhase.FAILED
+                    else -> if (failure != null) OfflinePhase.FAILED else if (copy) OfflinePhase.READY else OfflinePhase.QUEUED
+                }
+                item.id to OfflineStatus(
+                    phase = phase,
+                    hasCopy = copy,
+                    error = if (phase == OfflinePhase.FAILED) {
+                        failure ?: info?.outputData?.getString(OFFLINE_ERROR_KEY) ?: "Download interrupted. Try again."
+                    } else null,
+                )
+            }
+            if (_state.value.savedItems == items) _state.update { it.copy(offlineStatuses = statuses) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not load offline status", e)
+            _state.update { it.copy(offlineError = "Could not load offline status: ${e.message ?: e.javaClass.simpleName}") }
         }
     }
 

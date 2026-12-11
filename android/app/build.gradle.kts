@@ -60,6 +60,9 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -100,6 +103,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.browser:browser:1.10.0")
     implementation("com.google.ai.edge.litert:litert:2.4.0")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
@@ -108,4 +112,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.15.1")
 }

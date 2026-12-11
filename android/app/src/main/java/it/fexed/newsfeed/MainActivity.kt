@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -40,6 +41,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -231,6 +235,13 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                 if (state.showingToRead && !state.savedItemsLoading) {
                     TextButton(onClick = vm::retryLoadSavedItems) { Text("Retry") }
                 }
+                state.offlineError?.let { error ->
+                    Text(
+                        error,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    )
+                }
             }
         }
         PullToRefreshBox(
@@ -307,18 +318,21 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                             selectionMode = state.selectedItems.isNotEmpty(),
                             watched = hasWatchedKeyword(item.title, state.watchedKeywords),
                             showingToRead = state.showingToRead,
+                            offlineStatus = if (state.showingToRead) state.offlineStatuses[item.id] else null,
                             swipeFeedback = swipeFeedback?.takeIf { it.itemId == item.id },
                             onClick = {
                                 if (state.selectedItems.isNotEmpty()) {
                                     vm.toggleItemSelection(item)
                                 } else {
-                                    vm.markOpened(item.id)
-                                    CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
+                                    vm.openStory(item) {
+                                        CustomTabsIntent.Builder().build().launchUrl(context, item.url.toUri())
+                                    }
                                 }
                             },
                             onLongClick = { vm.toggleItemSelection(item) },
                             onSummarize = { vm.summarize(item) },
                             onReadTimeRequested = { vm.loadReadingTime(item) },
+                            onRetryOffline = { vm.retryOfflineDownload(item) },
                         )
                     }
                 }
@@ -333,6 +347,15 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
             onAdd = vm::addWatchedKeyword,
             onRemove = vm::removeWatchedKeyword,
             onDismiss = { showKeywordWatches = false },
+        )
+    }
+    state.offlineReader?.let { reader ->
+        OfflineReader(
+            reader = reader,
+            onDismiss = vm::closeOfflineReader,
+            onOpenOriginal = {
+                CustomTabsIntent.Builder().build().launchUrl(context, reader.item.url.toUri())
+            },
         )
     }
     if (state.summary.item != null) {
@@ -672,11 +695,13 @@ private fun HeadlineRow(
     selectionMode: Boolean,
     watched: Boolean,
     showingToRead: Boolean,
+    offlineStatus: OfflineStatus?,
     swipeFeedback: SwipeFeedback?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onSummarize: () -> Unit,
     onReadTimeRequested: () -> Unit,
+    onRetryOffline: () -> Unit,
 ) {
     LaunchedEffect(item.id) { onReadTimeRequested() }
     val swipeOffsetPx by animateFloatAsState(
@@ -739,6 +764,23 @@ private fun HeadlineRow(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                offlineStatus?.let { status ->
+                    Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
+                        Text(
+                            text = when (status.phase) {
+                                OfflinePhase.QUEUED -> if (status.hasCopy) "Offline copy · Waiting to download" else "Waiting to download"
+                                OfflinePhase.DOWNLOADING -> if (status.hasCopy) "Offline copy · Downloading" else "Downloading for offline"
+                                OfflinePhase.READY -> "Available offline"
+                                OfflinePhase.FAILED -> status.error ?: "Offline download failed"
+                            },
+                            color = if (status.phase == OfflinePhase.FAILED) MaterialTheme.colorScheme.error else Color.Gray,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (status.phase == OfflinePhase.FAILED || status.phase == OfflinePhase.QUEUED) {
+                        TextButton(onClick = onRetryOffline) { Text("Retry") }
+                    }
+                }
                 TooltipBox(
                     positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                     tooltip = { PlainTooltip { Text("Summarize") } },
@@ -754,6 +796,30 @@ private fun HeadlineRow(
                 }
             }
             HorizontalDivider()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OfflineReader(reader: OfflineReaderState, onDismiss: () -> Unit, onOpenOriginal: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 20.dp),
+        ) {
+            Text(reader.item.title, style = MaterialTheme.typography.titleLarge)
+            Text(reader.item.source, color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Offline text extracted from the original page; some content may be missing.",
+                color = Color.Gray,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = onOpenOriginal) { Text("Open original") }
+            Box(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                SelectionContainer {
+                    Text(reader.text, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
         }
     }
 }

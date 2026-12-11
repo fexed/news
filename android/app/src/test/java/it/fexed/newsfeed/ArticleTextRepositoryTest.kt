@@ -70,6 +70,23 @@ class ArticleTextRepositoryTest {
     }
 
     @Test
+    fun offlineExtractionPreservesParagraphsAndDoesNotTruncateForSummaries() {
+        val first = "First paragraph of reporting. ".repeat(600)
+        val second = "Second paragraph of reporting. ".repeat(20)
+        val html = "<html lang='en'><body><nav>Navigation</nav><article><p>$first</p><p>$second</p></article></body></html>".toByteArray()
+
+        val offline = extractOfflineArticle(html, "text/html", item.url)
+        val summary = articleForSummary(item, offline)
+
+        assertTrue(offline.text.contains("\n\nSecond paragraph"))
+        assertTrue(offline.text.length > 12_000)
+        assertFalse(offline.text.contains("Navigation"))
+        assertEquals("en", offline.language)
+        assertTrue(summary.text.length < 12_100)
+        assertEquals(offline.wordCount, summary.wordCount)
+    }
+
+    @Test
     fun usesSanitizedFrance24FeedExcerptAsSummaryFallback() {
         val excerpt = "Useful reporting. ".repeat(18)
         val result = extractFrance24FeedExcerpt(

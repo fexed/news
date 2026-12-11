@@ -104,6 +104,19 @@ supports search, pull-to-refresh, topic selection, and age filters of `2h`,
 left or right across the feed switches to the next or previous topic. Both
 Android flavors default to `2h`; the terminal reader defaults to `7d`.
 
+### Offline reading
+
+Both editions automatically download text for new and existing To read items
+in the background when a network is available. To read shows download status
+and lets you retry failures; saved stories remain in the list if extraction
+fails. Tapping a story with an offline copy opens a text reader with an
+**Open original** option. Removing a saved story deletes its offline copy.
+Copies are stored privately on the device, separately for each edition.
+
+The reader preserves paragraphs but not images or page formatting. Some
+publishers block access or provide incomplete, dynamic, or paywalled text.
+Offline summaries use the saved text when an on-device model is available.
+
 Use **Watches** beside headline search to add or remove keywords. Stories whose
 titles contain a watched keyword are outlined in the feed and To read list;
 matching is case-insensitive. Watches are stored locally and separately for
@@ -150,8 +163,8 @@ it is available. When a row becomes visible, the app fetches and extracts its
 public HTTPS article page in the background. It estimates one minute per 200
 words, rounded up, with a one-minute minimum; this is a rough reading-time
 estimate, not a publisher-provided value. Pages that are blocked or cannot be
-extracted do not show an estimate. Only visible rows trigger requests, and
-article text is not persisted.
+extracted do not show an estimate. Only visible rows trigger these requests;
+separately, To read articles can be stored for offline reading.
 
 Android Studio or Gradle creates `android/local.properties` for the local SDK.
 That file is machine-specific and intentionally excluded from version control.
