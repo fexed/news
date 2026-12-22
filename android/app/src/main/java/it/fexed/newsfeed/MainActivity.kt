@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -408,7 +409,26 @@ private fun TopicChips(
     onSelectToRead: () -> Unit,
 ) {
     val chips = topicOptions(topics)
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scope, showingToRead, chips) {
+        val index = if (showingToRead) 0 else chips.indexOfFirst { it.second == scope } + 1
+        if (index >= 0 && (showingToRead || index > 0)) {
+            val layout = listState.layoutInfo
+            val item = layout.visibleItemsInfo.firstOrNull { it.index == index }
+            when {
+                item == null -> listState.animateScrollToItem(index)
+                item.offset < layout.viewportStartOffset ->
++                    listState.animateScrollBy((item.offset - layout.viewportStartOffset).toFloat())
+                item.offset + item.size > layout.viewportEndOffset ->
+                    listState.animateScrollBy((item.offset + item.size - layout.viewportEndOffset).toFloat())
+            }
+        }
+    }
+    LazyRow(
+        state = listState,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(horizontal = 12.dp),
+    ) {
         item {
             FilterChip(
                 selected = showingToRead,
