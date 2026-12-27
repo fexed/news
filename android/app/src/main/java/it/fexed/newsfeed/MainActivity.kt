@@ -15,6 +15,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -47,12 +48,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +82,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -82,10 +90,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -95,11 +110,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
 import java.time.Duration
 import java.time.Instant
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -135,13 +155,17 @@ class MainActivity : ComponentActivity() {
 fun NewsScreen(vm: NewsViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
-    var query by remember { mutableStateOf(state.query) }
+    var query by rememberSaveable { mutableStateOf(state.query) }
+    var showSearch by rememberSaveable { mutableStateOf(state.query.isNotBlank()) }
     var showKeywordWatches by remember { mutableStateOf(false) }
     var swipeFeedback by remember { mutableStateOf<SwipeFeedback?>(null) }
     val updateSwipeFeedback: (SwipeFeedback?) -> Unit = remember {
         { feedback -> swipeFeedback = feedback }
     }
     val listState = rememberLazyListState()
+    val searchFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val isRefreshing = state.loading && !state.showingToRead
     val isLoadingToRead = state.showingToRead && state.savedItemsLoading
     val shimmerBrush = if (isRefreshing || isLoadingToRead) rememberShimmerBrush() else null
@@ -191,6 +215,51 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
             Text(BuildConfig.APP_NAME, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
             Stats(state, shimmerBrush, Modifier.weight(1f))
         }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        ) {
+            Text(
+                text = rememberTodayDate(),
+                color = Color.Gray,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { showKeywordWatches = true }) { Text("Watches") }
+            IconButton(
+                onClick = {
+                    showSearch = !showSearch
+                    if (!showSearch) {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                    }
+                },
+                modifier = Modifier.semantics {
+                    contentDescription = if (showSearch) "Hide search" else if (state.query.isNotBlank()) {
+                        "Show search, filter active"
+                    } else {
+                        "Show search"
+                    }
+                },
+            ) {
+                Box {
+                    Icon(
+                        painterResource(R.drawable.ic_search),
+                        contentDescription = null,
+                        tint = if (state.query.isNotBlank()) MaterialTheme.colorScheme.primary else Color.Gray,
+                    )
+                    if (state.query.isNotBlank()) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).size(7.dp)
+                                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50)),
+                        )
+                    }
+                }
+            }
+            if (!state.showingToRead) SinceMenu(state.since, vm::setSince)
+        }
         TopicChips(
             scope = state.scope,
             topics = state.feed?.topics.orEmpty(),
@@ -199,8 +268,35 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
             onSelect = vm::setScope,
             onSelectToRead = vm::showToReadList,
         )
-        if (!state.showingToRead) {
-            SinceChips(state.since, vm::setSince)
+        if (showSearch) {
+            LaunchedEffect(Unit) {
+                searchFocusRequester.requestFocus()
+                keyboard?.show()
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                placeholder = { Text("Search headlines") },
+                trailingIcon = {
+                    if (query.isNotEmpty() || state.query.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                query = ""
+                                if (state.query.isNotEmpty()) vm.setQuery("")
+                            },
+                            modifier = Modifier.semantics { contentDescription = "Clear search" },
+                        ) { Text("×") }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    vm.setQuery(query)
+                    keyboard?.hide()
+                    focusManager.clearFocus()
+                }),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).focusRequester(searchFocusRequester),
+            )
         }
         if (state.selectedItems.isNotEmpty()) {
             Row(
@@ -254,23 +350,6 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                 state = listState,
                 modifier = listModifier,
             ) {
-                item(key = "search") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            placeholder = { Text("Search headlines") },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { vm.setQuery(query) }),
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { showKeywordWatches = true }) { Text("Watches") }
-                    }
-                }
                 if (shimmerBrush != null) {
                     items(2, key = { "loading-$it" }) {
                         LoadingHeadline(shimmerBrush)
@@ -379,27 +458,49 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
 }
 
 @Composable
-private fun SinceChips(since: String, onSelect: (String) -> Unit) {
+private fun SinceMenu(since: String, onSelect: (String) -> Unit) {
     val options = listOf("2h", "8h", "1d", "7d")
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(horizontal = 12.dp),
-    ) {
-        item {
-            Text("Since", color = Color.Gray, fontSize = 12.sp)
-        }
-        items(options) { option ->
-            FilterChip(
-                selected = since == option,
-                onClick = { onSelect(option) },
-                label = { Text(option) },
-            )
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(
+            onClick = { expanded = true },
+            modifier = Modifier.semantics { contentDescription = "Since: $since" },
+        ) { Text("$since ▾") }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(if (option == since) "$option ✓" else option) },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                )
+            }
         }
     }
 }
 
 @Composable
+private fun rememberTodayDate(): String {
+    val configuration = LocalConfiguration.current
+    val locale = configuration.locales[0]
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(30_000)
+        }
+    }
+    return remember(now, locale) { formatHeaderDate(now, locale, TimeZone.getDefault()) }
+}
+
+internal fun formatHeaderDate(timestamp: Long, locale: Locale, timeZone: TimeZone): String {
+    val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEMMMd")
+    return SimpleDateFormat(pattern, locale).apply { this.timeZone = timeZone }.format(Date(timestamp))
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun TopicChips(
     scope: Scope,
     topics: List<Topic>,
@@ -411,43 +512,111 @@ private fun TopicChips(
     val chips = topicOptions(topics)
     val listState = rememberLazyListState()
     LaunchedEffect(scope, showingToRead, chips) {
-        val index = if (showingToRead) 0 else chips.indexOfFirst { it.second == scope } + 1
-        if (index >= 0 && (showingToRead || index > 0)) {
+        val index = selectedTopicIndex(chips.map { it.second }, scope, showingToRead)
+        if (index != null) {
             val layout = listState.layoutInfo
             val item = layout.visibleItemsInfo.firstOrNull { it.index == index }
             when {
                 item == null -> listState.animateScrollToItem(index)
                 item.offset < layout.viewportStartOffset ->
-+                    listState.animateScrollBy((item.offset - layout.viewportStartOffset).toFloat())
+                    listState.animateScrollBy((item.offset - layout.viewportStartOffset).toFloat())
                 item.offset + item.size > layout.viewportEndOffset ->
                     listState.animateScrollBy((item.offset + item.size - layout.viewportEndOffset).toFloat())
             }
         }
     }
-    LazyRow(
-        state = listState,
+    val surface = MaterialTheme.colorScheme.surface
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        item {
-            FilterChip(
-                selected = showingToRead,
-                onClick = onSelectToRead,
-                label = { Text("To read ($savedItemCount)") },
-            )
-        }
-        items(chips) { (label, value) ->
-            val isSelected = !showingToRead && if (scope == Scope.Default) {
-                value == Scope.Default ||
-                    value == Scope.One("ai") ||
-                    value == Scope.One("tech") ||
-                    value == Scope.One("space")
-            } else {
-                scope == value
+        TooltipBox(
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+            tooltip = { PlainTooltip { Text("To read") } },
+            state = rememberTooltipState(),
+        ) {
+            BadgedBox(badge = { Badge { Text(savedItemBadgeText(savedItemCount)) } }) {
+                FilledIconToggleButton(
+                    checked = showingToRead,
+                    onCheckedChange = { onSelectToRead() },
+                    modifier = Modifier.semantics {
+                        contentDescription = "To read, $savedItemCount saved stories"
+                    },
+                ) {
+                    Icon(painterResource(R.drawable.ic_bookmark), contentDescription = null)
+                }
             }
-            FilterChip(selected = isSelected, onClick = { onSelect(value) }, label = { Text(label) })
+        }
+        Box(Modifier.weight(1f)) {
+            LazyRow(
+                state = listState,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(chips) { (label, value) ->
+                    val appearance = topicChipAppearance(scope, value, showingToRead, topics)
+                    val isSelected = appearance == TopicChipAppearance.SELECTED
+                    val isDefaultMember = appearance == TopicChipAppearance.DEFAULT_MEMBER
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelect(value) },
+                        label = { Text(label) },
+                        border = if (isDefaultMember) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            FilterChipDefaults.filterChipBorder(enabled = true, selected = isSelected)
+                        },
+                        modifier = if (isDefaultMember) {
+                            Modifier.semantics { stateDescription = "Included in Default" }
+                        } else {
+                            Modifier
+                        },
+                    )
+                }
+            }
+            Box(Modifier.matchParentSize()) {
+                if (listState.canScrollBackward) {
+                    Box(
+                        Modifier.align(Alignment.CenterStart).fillMaxHeight().width(16.dp).background(
+                            Brush.horizontalGradient(
+                                if (isRtl) listOf(Color.Transparent, surface) else listOf(surface, Color.Transparent),
+                            )
+                        )
+                    )
+                }
+                if (listState.canScrollForward) {
+                    Box(
+                        Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(16.dp).background(
+                            Brush.horizontalGradient(
+                                if (isRtl) listOf(surface, Color.Transparent) else listOf(Color.Transparent, surface),
+                            )
+                        )
+                    )
+                }
+            }
         }
     }
+}
+
+internal fun savedItemBadgeText(count: Int): String = if (count > 99) "99+" else count.toString()
+
+internal fun selectedTopicIndex(scopes: List<Scope>, scope: Scope, showingToRead: Boolean): Int? =
+    if (showingToRead) null else scopes.indexOf(scope).takeIf { it >= 0 }
+
+internal enum class TopicChipAppearance { SELECTED, DEFAULT_MEMBER, NORMAL }
+
+internal fun topicChipAppearance(
+    scope: Scope,
+    chipScope: Scope,
+    showingToRead: Boolean,
+    topics: List<Topic>,
+): TopicChipAppearance = when {
+    showingToRead -> TopicChipAppearance.NORMAL
+    scope == chipScope -> TopicChipAppearance.SELECTED
+    scope == Scope.Default && chipScope is Scope.One && topics.any { it.id == chipScope.id && it.default } ->
+        TopicChipAppearance.DEFAULT_MEMBER
+    else -> TopicChipAppearance.NORMAL
 }
 
 private fun topicOptions(topics: List<Topic>): List<Pair<String, Scope>> =

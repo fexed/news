@@ -97,12 +97,17 @@ matching Python profile. The app remembers opened stories locally and dims them
 in the list. Long-press headlines to select one or more and add them to the
 persistent local **To read** list; its separate view keeps saved stories across
 feed refreshes and topic/timeframe changes, and supports selecting and removing
-stories. The **To read** chip appears before the topic chips; select a topic to
-return to that feed. Fexed and Chiara keep separate lists. The app also
+stories. The pinned **To read** bookmark beside the topic chips shows the saved
+count; select a topic to return to that feed. The badge shows 99+ above 99 saved
+items. Fexed and Chiara keep separate lists. The app also
 supports search, pull-to-refresh, topic selection, and age filters of `2h`,
 `8h`, `1d`, and `7d`. Search matches headline text and source names; swiping
 left or right across the feed switches to the next or previous topic. Both
 Android flavors default to `2h`; the terminal reader defaults to `7d`.
+
+The selected topic view is filled in the scrolling topic strip. When **Default**
+is selected, outlined topic chips indicate which topics it includes; tap any
+topic to open just that topic. Faded strip edges indicate more choices.
 
 ### Offline reading
 
@@ -117,7 +122,12 @@ The reader preserves paragraphs but not images or page formatting. Some
 publishers block access or provide incomplete, dynamic, or paywalled text.
 Offline summaries use the saved text when an on-device model is available.
 
-Use **Watches** beside headline search to add or remove keywords. Stories whose
+Use the search button in the header to reveal headline search; submit using the
+keyboard Search action. Closing the field preserves the active filter, indicated
+by the highlighted search icon; use the clear button to remove it. Select the
+current age filter in the header to change the timeframe.
+
+Use **Watches** in the header to add or remove keywords. Stories whose
 titles contain a watched keyword are outlined in the feed and To read list;
 matching is case-insensitive. Watches are stored locally and separately for
 each flavor.
