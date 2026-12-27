@@ -127,7 +127,7 @@ keyboard Search action. Closing the field preserves the active filter, indicated
 by the highlighted search icon; use the clear button to remove it. Select the
 current age filter in the header to change the timeframe.
 
-Use **Watches** in the header to add or remove keywords. Stories whose
+Use the **Watches** eye icon in the header to add or remove keywords. Stories whose
 titles contain a watched keyword are outlined in the feed and To read list;
 matching is case-insensitive. Watches are stored locally and separately for
 each flavor.

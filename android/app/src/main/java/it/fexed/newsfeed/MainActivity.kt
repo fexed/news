@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun NewsScreen(vm: NewsViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
@@ -227,7 +228,19 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = { showKeywordWatches = true }) { Text("Watches") }
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text("Watches") } },
+                state = rememberTooltipState(),
+            ) {
+                IconButton(onClick = { showKeywordWatches = true }) {
+                    Icon(
+                        painterResource(R.drawable.ic_watches),
+                        contentDescription = "Watches",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             IconButton(
                 onClick = {
                     showSearch = !showSearch
@@ -248,7 +261,8 @@ fun NewsScreen(vm: NewsViewModel = viewModel()) {
                     Icon(
                         painterResource(R.drawable.ic_search),
                         contentDescription = null,
-                        tint = if (state.query.isNotBlank()) MaterialTheme.colorScheme.primary else Color.Gray,
+                        tint = if (state.query.isNotBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (state.query.isNotBlank()) {
                         Box(
@@ -465,7 +479,7 @@ private fun SinceMenu(since: String, onSelect: (String) -> Unit) {
         TextButton(
             onClick = { expanded = true },
             modifier = Modifier.semantics { contentDescription = "Since: $since" },
-        ) { Text("$since ▾") }
+        ) { Text("Since $since ▾") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(
@@ -537,7 +551,14 @@ private fun TopicChips(
             tooltip = { PlainTooltip { Text("To read") } },
             state = rememberTooltipState(),
         ) {
-            BadgedBox(badge = { Badge { Text(savedItemBadgeText(savedItemCount)) } }) {
+            BadgedBox(
+                badge = {
+                    Badge(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) { Text(savedItemBadgeText(savedItemCount)) }
+                },
+            ) {
                 FilledIconToggleButton(
                     checked = showingToRead,
                     onCheckedChange = { onSelectToRead() },
@@ -578,7 +599,7 @@ private fun TopicChips(
             Box(Modifier.matchParentSize()) {
                 if (listState.canScrollBackward) {
                     Box(
-                        Modifier.align(Alignment.CenterStart).fillMaxHeight().width(16.dp).background(
+                        Modifier.align(Alignment.CenterStart).fillMaxHeight().width(24.dp).background(
                             Brush.horizontalGradient(
                                 if (isRtl) listOf(Color.Transparent, surface) else listOf(surface, Color.Transparent),
                             )
@@ -587,7 +608,7 @@ private fun TopicChips(
                 }
                 if (listState.canScrollForward) {
                     Box(
-                        Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(16.dp).background(
+                        Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(24.dp).background(
                             Brush.horizontalGradient(
                                 if (isRtl) listOf(surface, Color.Transparent) else listOf(Color.Transparent, surface),
                             )
